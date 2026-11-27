@@ -13,6 +13,8 @@
 //!   ewe-mail-app --open <account> <folder> <id>
 //!                                        … on that message (the plugin's rows)
 //!   ewe-mail-app --status                one JSON line: the accounts and their state
+//!   ewe-mail-app --inbox [--limit N]     one JSON line: every inbox looked at now —
+//!                                        the Mail plugin's source (docs/PLAN.md §6)
 //!   ewe-mail-app --version               one JSON line
 //!
 //! Every verb prints JSON and exits 0, like every ewe tool (rule 5).
@@ -23,10 +25,12 @@ pub mod accounts;
 pub mod cache;
 pub mod clean;
 mod commands;
+mod crash;
 pub mod gmail;
 pub mod imap;
 mod launch;
 pub mod mime;
+mod pointer;
 pub mod settings;
 pub mod smtp;
 pub mod sync;
@@ -60,20 +64,64 @@ fn show_main(app: &AppHandle) {
         let _ = w.set_focus();
         return;
     }
-    // undecorated: Hyprland tiles it and draws the border
+    // Undecorated: Hyprland tiles it and draws the border. No minimum size:
+    // Hyprland gives a tiled window its tile whatever the window asks for,
+    // and one that insists on more is drawn squeezed while the pointer is
+    // not, so every click lands beside what is drawn (komble-arch#26). The
+    // page takes any size.
     let built = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::default())
         .title("ewe Mail")
         .inner_size(1180.0, 760.0)
-        .min_inner_size(420.0, 520.0)
         .center()
         .decorations(false)
         .build();
-    if let Err(e) = built {
-        eprintln!("ewe-mail-app: could not open the window: {e}");
+    match built {
+        Ok(w) => pointer::forget_hover_on_leave(&w),
+        Err(e) => eprintln!("ewe-mail-app: could not open the window: {e}"),
     }
 }
 
+/// `--inbox [--limit N]`: the Mail plugin's look at every inbox (§6), one
+/// JSON line, exit 0 — whatever goes wrong is said in the JSON (rule 5).
+fn inbox_json(args: &[String]) -> serde_json::Value {
+    let limit = args
+        .iter()
+        .position(|a| a == "--limit")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(10)
+        .clamp(1, 50);
+    let Ok(rt) = tokio::runtime::Runtime::new() else {
+        return serde_json::json!({"ok": false, "error": "internal", "message": "No runtime."});
+    };
+    let out = rt.block_on(async {
+        let mail = match sync::Mail::open() {
+            Ok(m) => m,
+            Err(e) => match cache::Cache::in_memory() {
+                Ok(c) => {
+                    eprintln!("ewe-mail-app: {e}; looking without a cache file");
+                    sync::Mail::new(c)
+                }
+                Err(e) => {
+                    return serde_json::json!({"ok": false, "error": "cache", "message": e})
+                }
+            },
+        };
+        let out = tokio::time::timeout(std::time::Duration::from_secs(50), mail.inbox_look(limit))
+            .await
+            .unwrap_or_else(|_| {
+                serde_json::json!({"ok": false, "error": "timeout", "message": "The mail servers took too long to answer."})
+            });
+        out
+    });
+    // whatever the look left running ends with it, without waiting on it
+    rt.shutdown_timeout(std::time::Duration::from_secs(1));
+    out
+}
+
 pub fn run() {
+    // a panic aborts (release profile): say why in the journal first
+    crash::log_panics();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!("{}", tools::version_json());
@@ -81,6 +129,10 @@ pub fn run() {
     }
     if args.iter().any(|a| a == "--status") {
         println!("{}", tools::status_json());
+        return;
+    }
+    if args.iter().any(|a| a == "--inbox") {
+        println!("{}", inbox_json(&args));
         return;
     }
     let first = launch::parse(&args);

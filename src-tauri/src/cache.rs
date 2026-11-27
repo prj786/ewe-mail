@@ -82,6 +82,9 @@ CREATE TABLE IF NOT EXISTS people(
   email TEXT PRIMARY KEY, name TEXT NOT NULL,
   seen INTEGER NOT NULL, sent INTEGER NOT NULL, last INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS trusted(email TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS gthreads(
+  account TEXT NOT NULL, thread TEXT NOT NULL, history INTEGER NOT NULL,
+  PRIMARY KEY(account, thread));
 ";
 
 fn now_ms() -> i64 {
@@ -110,6 +113,10 @@ impl Cache {
 
     fn init(conn: Connection) -> Result<Cache, String> {
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")
+            .map_err(e)?;
+        // two processes share the file: the window and the Mail plugin's
+        // `--inbox` look; a write in one waits for the other, never fails
+        conn.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(e)?;
         conn.execute_batch(SCHEMA).map_err(e)?;
         Ok(Cache {
@@ -576,6 +583,43 @@ impl Cache {
             )
             .optional()
             .map(|o| o.is_some())
+        })
+    }
+
+    /// Gmail: the historyId each thread had when its row was last read —
+    /// a thread whose id has not moved needs no `threads.get` again.
+    pub fn thread_history(
+        &self,
+        account: &str,
+    ) -> Result<std::collections::HashMap<String, u64>, String> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT thread, history FROM gthreads WHERE account = ?1")?;
+            let it = st.query_map([account], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })?;
+            let mut out = std::collections::HashMap::new();
+            for x in it {
+                let (t, h) = x?;
+                out.insert(t, h.max(0) as u64);
+            }
+            Ok(out)
+        })
+    }
+
+    pub fn set_thread_history(
+        &self,
+        account: &str,
+        threads: &[(String, u64)],
+    ) -> Result<(), String> {
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            for (t, h) in threads {
+                tx.execute(
+                    "INSERT OR REPLACE INTO gthreads(account, thread, history) VALUES (?1, ?2, ?3)",
+                    rusqlite::params![account, t, *h as i64],
+                )?;
+            }
+            tx.commit()
         })
     }
 

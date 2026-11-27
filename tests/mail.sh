@@ -53,6 +53,27 @@ fail=0
 echo "stand-ins: imap $IMAP (control $IMAPCTL), smtp $SMTP, gmail $GMAIL"
 (cd src-tauri && cargo test --test e2e -- --nocapture --test-threads=1) 2>&1 | tee "$work/test.log" || fail=1
 
+# `--inbox`, the Mail plugin's source, through the real binary when one is
+# built (CI runs no release build): every account, rows, a count, one line
+bin="$root/src-tauri/target/release/ewe-mail-app"
+if [ -x "$bin" ]; then
+  out="$("$bin" --inbox --limit 5 2>>"$work/test.log")"
+  printf '%s\n' "$out" >>"$work/test.log"
+  if printf '%s' "$out" | python3 -I -c '
+import json, sys
+v = json.loads(sys.stdin.read())
+ids = sorted(a["id"] for a in v["accounts"])
+assert v["ok"] is True, v
+assert ids == ["google:me@gmail.example", "imap:tester@example.org"], ids
+assert 0 < len(v["list"]) <= 5, v["list"]
+assert all(r["account"] in ids and r["id"] and r["folder"] for r in v["list"]), v["list"]
+assert v["unread"] >= 1, v["unread"]
+assert [r["date"] for r in v["list"]] == sorted((r["date"] for r in v["list"]), reverse=True)
+'; then echo "ok    --inbox: both accounts, newest rows first, a count"; else echo "FAIL  --inbox: $out"; fail=1; fi
+else
+  echo "skip  --inbox (no release build)"
+fi
+
 # the password and the token never show in any output, log or the cache
 if grep -rqa "mail-pass" "$work/cache" "$work/test.log" "$work/smtp.log" "$work/imap.log" "$work/gmail.log" "$work/data" 2>/dev/null; then
   echo "FAIL  the password leaked into an output, a log or the cache"; fail=1

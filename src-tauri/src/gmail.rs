@@ -217,6 +217,19 @@ impl Gmail {
         Ok(out)
     }
 
+    /// One label's counts (`labels.get`): what a refresh needs, instead of
+    /// every label of the account.
+    pub async fn label(&self, token: &str, id: &str) -> Result<Label, Fail> {
+        let a = self.get(token, &format!("labels/{id}"), &[]).await?;
+        Ok(Label {
+            id: id.to_string(),
+            name: s(&a, "name"),
+            system: s(&a, "type") == "system",
+            unread: a.get("threadsUnread").and_then(Value::as_i64).unwrap_or(0),
+            total: a.get("threadsTotal").and_then(Value::as_i64).unwrap_or(-1),
+        })
+    }
+
     /// `threads.list` → (thread ids, next page token).
     pub async fn threads_list(
         &self,
@@ -225,6 +238,20 @@ impl Gmail {
         q: &str,
         page: Option<&str>,
     ) -> Result<(Vec<String>, Option<String>), Fail> {
+        let (threads, next) = self.threads_page(token, label, q, page).await?;
+        Ok((threads.into_iter().map(|(id, _)| id).collect(), next))
+    }
+
+    /// `threads.list` → ((thread id, its historyId), next page token): a
+    /// thread whose historyId has not moved since its row was read is the
+    /// same thread, so its `threads.get` can be skipped.
+    pub async fn threads_page(
+        &self,
+        token: &str,
+        label: Option<&str>,
+        q: &str,
+        page: Option<&str>,
+    ) -> Result<(Vec<(String, u64)>, Option<String>), Fail> {
         let mut query: Vec<(&str, &str)> = vec![("maxResults", "50")];
         if let Some(l) = label {
             query.push(("labelIds", l));
@@ -241,8 +268,8 @@ impl Gmail {
             .and_then(Value::as_array)
             .map(|a| {
                 a.iter()
-                    .map(|t| s(t, "id"))
-                    .filter(|i| !i.is_empty())
+                    .map(|t| (s(t, "id"), s(t, "historyId").parse::<u64>().unwrap_or(0)))
+                    .filter(|(i, _)| !i.is_empty())
                     .collect()
             })
             .unwrap_or_default();

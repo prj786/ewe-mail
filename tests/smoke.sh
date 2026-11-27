@@ -25,5 +25,10 @@ out="$(env HOME="$work" XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cac
 [ "$(printf '%s' "$out" | json 'v["ok"] is True and isinstance(v["accounts"], list)')" = "True" ] \
   && ok "--status lists accounts" || bad "--status: $out"
 
+out="$(env HOME="$work" XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache" EWE_REPO="$work/none" "$bin" --inbox)" \
+  && ok "--inbox exits 0" || bad "--inbox exits 0"
+[ "$(printf '%s' "$out" | json 'v["ok"] is True and v["accounts"] == [] and v["list"] == [] and v["unread"] == 0')" = "True" ] \
+  && ok "--inbox with no accounts: empty, said in JSON" || bad "--inbox: $out"
+
 [ "$fail" = 0 ] && echo "all good"
 exit $fail

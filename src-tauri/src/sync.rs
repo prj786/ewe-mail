@@ -533,6 +533,12 @@ impl Mail {
 
     /// Read the tools again and reconcile the list (§2).
     pub async fn load_accounts(&self) -> Value {
+        self.load_accounts_with(true).await
+    }
+
+    /// `background`: start the watchers and warm new accounts (the window).
+    /// A one-shot look (`--inbox`) reads the list and nothing else.
+    async fn load_accounts_with(&self, background: bool) -> Value {
         let (sources, info) = accounts::read_all().await;
         let mut fresh: Vec<String> = Vec::new();
         let ids: Vec<String> = sources
@@ -586,6 +592,9 @@ impl Mail {
             });
         }
         self.emit(Event::Accounts);
+        if !background {
+            return self.accounts_value();
+        }
         for id in &ids {
             self.start_watcher(id);
         }
@@ -605,6 +614,91 @@ impl Mail {
                 self.refresh_folder(id, &inbox).await;
             }
         }
+    }
+
+    /// `--inbox` — the Mail plugin's source (docs/PLAN.md §6), no window:
+    /// every account's inbox looked at now (Gmail by its history, one
+    /// request when nothing moved; IMAP by the newest window of INBOX),
+    /// then read from the cache the window shares. One JSON value.
+    pub async fn inbox_look(&self, limit: usize) -> Value {
+        let _ = self.load_accounts_with(false).await;
+        let ids = self.account_ids();
+        let looks = ids.iter().map(|id| async move {
+            let look = async {
+                if Mail::is_gmail(id) {
+                    self.poll_history(id).await;
+                } else if let Ok(inbox) = self.resolve(id, "inbox").await {
+                    let _ = self.refresh_folder(id, &inbox).await;
+                }
+            };
+            // a server that hangs costs this account its fresh look, not the answer
+            let _ = tokio::time::timeout(Duration::from_secs(30), look).await;
+            let fid = self.resolve(id, "inbox").await.ok();
+            let rows = fid
+                .as_ref()
+                .and_then(|f| self.0.cache.rows(id, f, 0, limit as i64).ok())
+                .unwrap_or_default();
+            let unread = self
+                .0
+                .cache
+                .folders(id)
+                .ok()
+                .flatten()
+                .and_then(|fs| fs.into_iter().find(|f| f.role == "inbox"))
+                .map(|f| f.unread.max(0))
+                .unwrap_or(0);
+            (id.clone(), fid.unwrap_or_default(), rows, unread)
+        });
+        let parts = futures_util::future::join_all(looks).await;
+
+        let mut list: Vec<Value> = Vec::new();
+        let mut total = 0i64;
+        let mut accounts_out: Vec<Value> = Vec::new();
+        for (id, fid, rows, unread) in parts {
+            total += unread;
+            let Some((a, src)) = self.held(&id) else {
+                continue;
+            };
+            let mut v = json!({
+                "id": a.id, "kind": a.kind, "email": a.email, "name": a.name,
+                "state": a.state, "message": a.message, "can_send": a.can_send,
+                "unread": unread,
+            });
+            if let Source::Imap(r) = &src {
+                v["host"] = json!(r.host);
+                v["user"] = json!(r.user);
+            }
+            accounts_out.push(v);
+            for r in rows {
+                let who = r.people.first();
+                list.push(json!({
+                    "account": id,
+                    "folder": fid,
+                    // the newest message: a reply in a known thread is a new id
+                    "id": r.ids.last().cloned().unwrap_or_default(),
+                    "thread": r.thread,
+                    "from": who.map(|p| if p.name.is_empty() { p.email.clone() } else { p.name.clone() }).unwrap_or_default(),
+                    "subject": r.subject,
+                    "snippet": r.snippet,
+                    "date": r.date,
+                    "unread": r.unread,
+                }));
+            }
+        }
+        list.sort_by(|x, y| y["date"].as_i64().cmp(&x["date"].as_i64()));
+        list.truncate(limit);
+        let g = self.0.google.lock().map(|g| g.clone()).unwrap_or_default();
+        json!({
+            "ok": true,
+            "unread": total,
+            "accounts": accounts_out,
+            "google": { "client": g.client, "signed_in": g.signed_in, "mail": g.mail },
+            "list": list,
+            "fetched_at": std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0),
+        })
     }
 
     /// `accounts`: the list, read once at start.
@@ -1414,15 +1508,35 @@ impl Mail {
         let token = self.token(id).await?;
         let me = self.held(id).map(|(a, _)| a.email).unwrap_or_default();
         let label = (fid != ALL_MAIL).then_some(fid);
-        let (ids, next) = self
+        let (listed, next) = self
             .0
             .gmail
-            .threads_list(&token, label, "", None)
+            .threads_page(&token, label, "", None)
             .await
             .map_err(|f| self.gmail_failed(id, &f))?;
         let before = self.0.cache.all_rows(id, fid)?;
         let known: HashSet<String> = before.iter().flat_map(|r| r.ids.iter().cloned()).collect();
-        let (rows, history) = self.gmail_rows(id, fid, &me, &token, &ids).await?;
+        // a thread whose historyId has not moved is the row already here:
+        // only the others are asked for (a quiet inbox costs one request)
+        let seen = self.0.cache.thread_history(id).unwrap_or_default();
+        let mut kept: Vec<Row> = Vec::new();
+        let mut ask: Vec<String> = Vec::new();
+        for (t, h) in &listed {
+            let same = *h > 0 && seen.get(t) == Some(h);
+            match before.iter().find(|r| &r.thread == t) {
+                Some(r) if same => kept.push(r.clone()),
+                _ => ask.push(t.clone()),
+            }
+        }
+        let (mut rows, mut history) = self.gmail_rows(id, fid, &me, &token, &ask).await?;
+        let fetched: Vec<(String, u64)> = listed
+            .iter()
+            .filter(|(t, _)| ask.contains(t))
+            .cloned()
+            .collect();
+        let _ = self.0.cache.set_thread_history(id, &fetched);
+        history = history.max(listed.iter().map(|(_, h)| *h).max().unwrap_or(0));
+        rows.extend(kept);
         let new_count = rows
             .iter()
             .flat_map(|r| r.ids.iter())
@@ -1442,10 +1556,8 @@ impl Mail {
         let after = self.0.cache.all_rows(id, fid)?;
         // counts
         if fid != ALL_MAIL {
-            if let Ok(labels) = self.0.gmail.labels(&token).await {
-                if let Some(l) = labels.iter().find(|l| l.id == fid) {
-                    self.update_folder_counts(id, fid, Some(l.unread), Some(l.total));
-                }
+            if let Ok(l) = self.0.gmail.label(&token, fid).await {
+                self.update_folder_counts(id, fid, Some(l.unread), Some(l.total));
             }
         }
         if !self
@@ -2602,16 +2714,24 @@ impl Mail {
                 }
             }
             Ok(None) => {
-                // 404: Gmail no longer knows that id — re-baseline quietly
+                // 404: Gmail no longer knows that id — re-baseline quietly,
+                // but what the inbox has that the cache had not is still new
+                // mail: the new baseline must not jump over it
                 if let Some(mut s) = state {
                     s.history_id = 0;
                     let _ = self.0.cache.set_state(&s);
                 }
-                let (changed, _) = self.refresh_folder(id, &inbox).await;
+                let (changed, new) = self.refresh_folder(id, &inbox).await;
                 if changed {
                     self.emit(Event::Changed {
                         account: id.to_string(),
                         folder: inbox,
+                    });
+                }
+                if new > 0 {
+                    self.emit(Event::New {
+                        account: id.to_string(),
+                        count: new,
                     });
                 }
             }

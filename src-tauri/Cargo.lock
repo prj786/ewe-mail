@@ -1180,6 +1180,7 @@ dependencies = [
  "async-imap",
  "base64 0.22.1",
  "futures-util",
+ "gtk",
  "lettre",
  "mail-parser",
  "rand",

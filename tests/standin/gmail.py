@@ -91,7 +91,9 @@ with LOCK:
     add_message(build("me@gmail.example", "nino@example.org", "Notes",
                       "Here are the notes.", "<g-notes@example.org>", "Mon, 31 Aug 2026 09:00:00 +0400"),
                 ["SENT"], internal=1788152400000, record=False)
-    STATE["history_floor"] = STATE["next_history"]
+    # Like Gmail: any historyId the API has handed out (a thread's, a
+    # message's) is a valid start; only ids older than the record are not.
+    STATE["history_floor"] = 101
 NEW_COUNT = 0
 
 
