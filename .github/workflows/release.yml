@@ -48,7 +48,7 @@ jobs:
             -o "ewe-mail-$pkgver.tar.gz" HEAD
           useradd -m builder
           chown -R builder: .
-          # -d: kdeconnect is a run-time dependency, not needed to build
+          # -d: run-time dependencies are not needed to build
           su builder -c "makepkg -d --noconfirm --skipchecksums"
 
       - name: Attach the package to the GitHub release

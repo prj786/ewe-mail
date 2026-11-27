@@ -23,14 +23,14 @@ license=('MIT')
 depends=(
   'webkit2gtk-4.1'
   'gtk3'
-  # the accounts: ewe-mail (records + keyring) and ewe-auth (Gmail) are ewe's
-  # core tools; ewe Sync is where accounts are added
-  'ewe'
-  'python'
+  'python'         # the ewe tools it reads the accounts through are Python
   'libsecret'      # secret-tool: the mail passwords, read from the keyring
   'xdg-utils'      # xdg-open: links and opened attachments
 )
+# ewe depends on ewe-mail (it is preinstalled, like ewe Sync): a hard
+# dependency back would be a cycle, so ewe is optional here, as in ewe Sync.
 optdepends=(
+  'ewe: the accounts (ewe-mail, ewe-auth), the look (ewe-theme) and the Mail plugin'
   'ewe-sync: add, change and remove mail accounts (its Mail and Google pages)'
 )
 makedepends=('rust' 'cargo' 'nodejs' 'npm')
