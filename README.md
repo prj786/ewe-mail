@@ -10,9 +10,22 @@ Read, reply, forward, write, archive, star and search — one ewe window.
   account — is added in ewe Sync → Mail with its address and password; the
   servers are found for you.
 
-The bar's envelope, the Inbox page and new-mail notifications are the
-[`ewe.mail`](https://github.com/prj786/ewe-plugin-mail) plugin, in the shell;
-it opens ewe Mail for everything it has no room for.
+ewe Mail comes with the ewe desktop (a dependency of the `ewe` package from
+0.51) and opens every `mailto:` link. The bar's envelope, the Inbox page and
+new-mail notifications are the
+[`ewe.mail`](https://github.com/prj786/ewe-plugin-mail) plugin, in the shell:
+it reads them from ewe Mail (`ewe-mail-app --inbox`) and opens ewe Mail at
+the message.
+
+```
+ewe-mail-app                         the window (a second launch focuses it)
+ewe-mail-app mailto:… | --compose    a new message
+ewe-mail-app --open <account> <folder> <id>
+ewe-mail-app --inbox [--limit N]     every inbox, looked at now — one JSON line
+ewe-mail-app --status | --version    one JSON line
+```
+
+A crash says why in the journal: `journalctl -t ewe-mail-app -p crit`.
 
 The plan and the contracts between the pieces: `docs/PLAN.md`.
 

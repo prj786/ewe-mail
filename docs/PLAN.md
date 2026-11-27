@@ -362,9 +362,27 @@ when the thread is opened (look them up by Message-ID in the Sent folder,
 
 ### 4.8 The command line (rule 5)
 
-`--version` and `--status` print one JSON line and exit 0; `--status` is
-`{ok, accounts: [{id, kind, email, state, can_send}]}` from the tools alone
-(no network, no window). `tests/smoke.sh` checks both.
+`--version`, `--status` and `--inbox` print one JSON line and exit 0;
+none opens a window. `--status` is `{ok, accounts: [{id, kind, email, state,
+can_send}]}` from the tools alone (no network). `--inbox [--limit N]` (N
+1–50, default 10) is the Mail plugin's source (§6): every account's inbox
+looked at now — Gmail by its history (one request when nothing moved), IMAP
+by the inbox's newest window — then read from the cache the window shares:
+
+```js
+{ ok: true, unread: 3,                       // the inboxes' unread, summed
+  accounts: [{ id, kind, email, name, state, message, can_send, unread,
+               host?, user? }],              // host/user: IMAP accounts only
+  google: { client, signed_in, mail },
+  list: [{ account, folder, id, thread, from, subject, snippet, date, unread }],
+                                             // newest first; id = the thread's newest message
+  fetched_at: 1764230000000 }
+```
+
+Whatever goes wrong is said in the JSON (`{ok: false, error, message}`), a
+hung server costs that account its fresh look (30 s), never the answer (50 s
+in all). `tests/smoke.sh` checks all three verbs; `tests/mail.sh` runs
+`--inbox` against the stand-ins.
 
 ---
 
@@ -480,13 +498,24 @@ differently from §5 (2026-11-27, branch `feat/ewe-mail-accounts`):
 
 ---
 
-## 6 · The plugin (`ewe.mail`)
+## 6 · The plugin (`ewe.mail` 2.0.0)
 
-- Inbox rows open `ewe-mail-app --open <account> INBOX <id>` when
-  `ewe-mail-app` is on PATH, else what they do today.
-- The page gains "Open ewe Mail"; the unread count sums every account
-  (`ewe-mail unseen --all`); Gmail rows carry `google:<email>`.
-- Its notifications open ewe Mail at the message.
+Owner (2026-11-27, "email plugin should be using ewe mail as source"): the
+plugin's one source is ewe Mail, preinstalled with ewe from 0.51.
+
+- It runs `ewe-mail-app --inbox --limit 10` (§4.8) every 2 min (5 on
+  battery), on a stale Quick settings, when ewe.conf or `auth.json` changes,
+  after a resume — and no longer polls Gmail (History API, its own token
+  plumbing) or IMAP (`ewe-mail unseen`). One engine, one cache, one Gmail
+  poller; no token or password in the shell.
+- Rows and new-mail notifications open `ewe-mail-app --open <account>
+  <folder> <id>`; the head button is "Open ewe Mail"; "Reconnect Google"
+  (`ewe-sync --pane google`) shows while a Gmail account is `scope`.
+- `mail status` keeps the 1.x field set and order; the values come from
+  ewe Mail's accounts. Notifications once per `account/id`; 2.0's first look
+  marks what is there as seen (no storm on upgrade).
+- Without ewe Mail (it is a dependency of ewe, but a plugin can outlive a
+  removal) the page says so and offers nothing else.
 
 ---
 
@@ -511,6 +540,7 @@ differently from §5 (2026-11-27, branch `feat/ewe-mail-accounts`):
 | window §3.4 + dev mock | window agent | built 2026-11-27: rail, list, reading pane (sandboxed HTML frame), compose + inline reply/forward, settings, keys, undo move/send, local drafts; `npm test` + `npm run build` green; run inside Tauri 2026-11-27 (headless cage against the stand-ins; four fixes, commit 34c1b4c) |
 | core §5.1–5.3 | core agent | built 2026-11-27 — `ewe` branch `feat/ewe-mail-accounts` (d3cabb9 ewe-auth, 15ee36d ewe-conf, a2fd16b ewe-mail); `tests/ewe-mail-test.sh`, `ewe-auth-test.sh`, `ewe-conf-*` green |
 | ewe Sync §5.4 | core agent | built 2026-11-27 — `ewe-sync` branch `feat/mail-accounts` (07333ea, 8982205, 7410c22); build, clippy, cargo test green |
-| plugin §6 | orchestrator | built 2026-11-27 — `ewe-plugin-mail` branch `feat/ewe-mail-app` (00aa84e): rows + notifications open ewe Mail, `unseen --all`, Gmail + IMAP in one inbox; version bump at release |
+| plugin §6 | orchestrator | 2.0.0 built 2026-11-27 — `ewe-plugin-mail` branch `feat/ewe-mail-app` (abcbb6d): ewe Mail is the one source; checked in the nested shell (envelope, page, a notification, status); vendored into `ewe` `feat/ewe-mail-accounts` |
+| preinstalled (ewe 0.51) | orchestrator | `ewe` depends on `ewe-mail`, phase 20 installs it, the mailto: default (ae6faeb); `ewe-repo` `feat/ewe-mail` carries the package; Komble `feat/ewe-mail` names and finds it; website `feat/ewe-mail` |
 | vault | orchestrator | written 2026-11-27 — `project-map` branch `docs/ewe-mail` (a4d643b), decision 83, vault-check green |
 | release | orchestrator | waits: after the 0.50.2-beta wave and ISO; GitHub repo and its visibility are the owner's call |
