@@ -140,7 +140,9 @@ Message = {                   // one message, opened
   html: "…" | null,           // CLEANED in Rust (§4.5); null for text-only mail
   remote: true,               // the HTML asks for pictures/fonts from the web
   attachments: [{ index: 0, name: "photo.jpg", mime: "image/jpeg", size: 123456, inline: false }],
-  unsubscribe: "https://…" | "mailto:…" | ""   // List-Unsubscribe, first usable
+  unsubscribe: "https://…" | "mailto:…" | "",  // List-Unsubscribe, first usable
+  trusted: false              // CHANGED (window): the sender is in trusted senders (§4.7) — the
+                              // window shows pictures without asking; `remote` keeps its meaning
 }
 
 Draft = {                     // what Send sends
@@ -445,6 +447,37 @@ the theme or reload Hyprland. `SECTION_NOTES` for `accounts.mail` and
   "Read only — reconnect to send" with a Reconnect button.
 - Its dev mock gets the same states.
 
+**CHANGED (core)** — what the shipped `ewe-mail` / `ewe-auth` do beyond or
+differently from §5 (2026-11-27, branch `feat/ewe-mail-accounts`):
+
+- **`login` without `--smtp-host`** (the installed ewe Sync's call) must keep
+  working: SMTP is autoconfig's answer (when `--email` is known and its IMAP
+  host matches), else the guess; a SMTP test that fails then does **not**
+  stop the login — the account is stored and the answer carries
+  `smtp: {ok:false, error:"smtp-auth-failed"|"smtp-network", message}`. With an
+  explicit `--smtp-host` a failing SMTP test refuses the login (as §5.1).
+  The answer also keeps the old top-level `host, user, port, starttls`.
+- **Accounts without an address** (old records, user like `tester`):
+  `email` is `""` and the id is `imap:<user>@<host>`.
+- **`accounts[].smtp_user`** is always the effective user (the IMAP `user`
+  when the record omits it); `smtp_*` of an old record are guessed (no network).
+- **`logout <id>`** unknown id -> `{ok:false,error:"not-found"}`; several
+  accounts and no id -> `{ok:false,error:"which",accounts:[ids]}`; none -> `{ok:true}`.
+- **`unseen`**: every answer has `account` (id) at the top level; `--all`
+  adds `accounts:[{id, unread, error?, message?}]` and succeeds when any
+  account answered (all failed -> `{ok:false}` + `accounts`). Unknown
+  `--account` -> `not-found`. `list` is capped at `--limit` after merging.
+- **`autoconfig`**: Proton returns `source:"builtin"` with empty hosts
+  (`imap.host == ""`) and a note (no server to reach); bad address ->
+  `{ok:false,error:"bad-email"}`. `security` is `tls` | `starttls`. Test
+  overrides: `EWE_MAIL_ISPDB` (base URL) and `EWE_MAIL_AUTOCONFIG_URL`
+  (template with `{domain}`).
+- **`ewe-auth status`** reports `scopes: []` when unknown (and `mail: "read"`
+  when signed in); `mail: "none"` when signed out or no mail scope granted.
+- **Store**: `[[accounts.mail]]` is written by `ewe-conf set accounts.mail
+  '<json list>'`; a short list may be emitted as an inline array, which reads
+  the same.
+
 ---
 
 ## 6 · The plugin (`ewe.mail`, later)
@@ -474,9 +507,9 @@ the theme or reload Hyprland. `SECTION_NOTES` for `accounts.mail` and
 | part | owner | state |
 |---|---|---|
 | skeleton (build, launch args, theme, icon, packaging) | orchestrator | done 2026-11-27 |
-| backend §4 | backend agent | — |
-| window §3.4 + dev mock | window agent | — |
+| backend §4 | backend agent + orchestrator | built 2026-11-27 — all of §3.2/§3.3; unit tests, `tests/mail.sh` (IMAP + SMTP + Gmail stand-ins) and `tests/smoke.sh` green; the agent stopped at its usage limit, the orchestrator finished the gate (attachment names, content-sniffed Save-only, Tauri 2.12) |
+| window §3.4 + dev mock | window agent | built 2026-11-27: rail, list, reading pane (sandboxed HTML frame), compose + inline reply/forward, settings, keys, undo move/send, local drafts; `npm test` + `npm run build` green; not yet run inside Tauri |
 | core §5.1–5.3 | core agent | — |
 | ewe Sync §5.4 | core agent | — |
-| plugin §6 | orchestrator | — |
+| plugin §6 | orchestrator | built 2026-11-27 — `ewe-plugin-mail` branch `feat/ewe-mail-app` (00aa84e): rows + notifications open ewe Mail, `unseen --all`, Gmail + IMAP in one inbox; version bump at release |
 | vault, release | orchestrator | — |

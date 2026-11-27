@@ -62,6 +62,58 @@ pub fn ewe_tool(name: &str) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
+/// Run an ewe tool (`python3 <path> args…`) with a time limit and read the
+/// last JSON line it prints. The tools are Python and print one JSON object;
+/// stderr is theirs to keep. Nothing secret ever goes in `args` — a password
+/// travels on stdin (`stdin`) when a tool needs one, which none here does.
+pub async fn run_tool(
+    name: &str,
+    args: &[&str],
+    stdin: Option<&str>,
+    limit: std::time::Duration,
+) -> Result<Value, String> {
+    let Some(path) = ewe_tool(name) else {
+        return Err(format!("{name} is not installed."));
+    };
+    let mut cmd = Command::new("python3");
+    cmd.arg(&path)
+        .args(args)
+        .env("LANG", "C")
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let mut child = cmd.spawn().map_err(|e| format!("{name}: {e}"))?;
+    if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        use tokio::io::AsyncWriteExt;
+        let _ = pipe.write_all(text.as_bytes()).await;
+        drop(pipe);
+    }
+    let out = tokio::time::timeout(limit, child.wait_with_output())
+        .await
+        .map_err(|_| format!("{name} did not answer in time."))?
+        .map_err(|e| format!("{name}: {e}"))?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    stdout
+        .lines()
+        .rev()
+        .find_map(|l| serde_json::from_str::<Value>(l).ok())
+        .ok_or_else(|| format!("{name} printed no JSON."))
+}
+
+/// `$XDG_CACHE_HOME/ewe-mail` (the cache, opened attachments).
+pub fn cache_dir() -> PathBuf {
+    std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home().join(".cache"))
+        .join("ewe-mail")
+}
+
 /// The DE's live look (the whole user-theme.json): the front end keys its
 /// theme refresh on it, so a scheme or accent picked in ewe Settings reaches
 /// an open window.
@@ -110,8 +162,17 @@ pub fn version_json() -> Value {
     })
 }
 
-/// What `--status` prints: the accounts and their state, one JSON line.
-/// (The backend fills this in from the accounts module — docs/PLAN.md §3.)
+/// What `--status` prints: the accounts and their state, one JSON line,
+/// from the tools alone — no network, no window (docs/PLAN.md §4.8).
 pub fn status_json() -> Value {
-    json!({ "ok": true, "accounts": [] })
+    let accounts = tokio::runtime::Runtime::new()
+        .ok()
+        .map(|rt| {
+            rt.block_on(async {
+                let (sources, _) = crate::accounts::read_all().await;
+                crate::sync::status_accounts(&sources)
+            })
+        })
+        .unwrap_or_default();
+    json!({ "ok": true, "accounts": accounts })
 }

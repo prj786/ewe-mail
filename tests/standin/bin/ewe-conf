@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""The tests' stand-in for `ewe-conf` (rule 1): get / set / unset on dotted
+keys (quoted segments allowed: mail.signatures."me@x"), the values kept in
+$XDG_CONFIG_HOME/ewe/standin-conf.json. `set` parses the value as JSON, else
+keeps the string, like the real tool; `get` prints JSON for structures and
+the bare string otherwise, and exits 1 for a missing key."""
+import json
+import os
+import sys
+
+PATH = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "ewe", "standin-conf.json")
+
+
+def split_key(dotted):
+    out, buf, i, quoted = [], "", 0, False
+    while i < len(dotted):
+        c = dotted[i]
+        if c == '"':
+            quoted = not quoted
+        elif c == "." and not quoted:
+            out.append(buf)
+            buf = ""
+        else:
+            buf += c
+        i += 1
+    out.append(buf)
+    if quoted or any(not p for p in out):
+        raise ValueError("bad key")
+    return out
+
+
+def load():
+    try:
+        with open(PATH) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save(doc):
+    os.makedirs(os.path.dirname(PATH), exist_ok=True)
+    with open(PATH, "w") as f:
+        json.dump(doc, f)
+
+
+def parse_value(s):
+    try:
+        return json.loads(s)
+    except ValueError:
+        return s
+
+
+def main(argv):
+    argv = [a for a in argv if a != "--no-hooks"]
+    cmd = argv[0] if argv else "help"
+    if cmd == "get" and len(argv) == 2:
+        node = load()
+        for part in split_key(argv[1]):
+            if not isinstance(node, dict) or part not in node:
+                print(json.dumps({"error": "no-key", "key": argv[1]}), file=sys.stderr)
+                return 1
+            node = node[part]
+        print(json.dumps(node) if isinstance(node, (dict, list, bool)) else node)
+        return 0
+    if cmd == "set" and len(argv) == 3:
+        doc = load()
+        parts = split_key(argv[1])
+        node = doc
+        for part in parts[:-1]:
+            node = node.setdefault(part, {})
+            if not isinstance(node, dict):
+                return 1
+        node[parts[-1]] = parse_value(argv[2])
+        save(doc)
+        return 0
+    if cmd == "unset" and len(argv) == 2:
+        doc = load()
+        parts = split_key(argv[1])
+        node = doc
+        for part in parts[:-1]:
+            node = node.get(part, {}) if isinstance(node, dict) else {}
+        if isinstance(node, dict):
+            node.pop(parts[-1], None)
+        save(doc)
+        return 0
+    if cmd == "dump":
+        print(json.dumps(load(), indent=2))
+        return 0
+    print(json.dumps({"error": "usage"}), file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

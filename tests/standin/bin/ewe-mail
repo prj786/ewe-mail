@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""The tests' stand-in for the core `ewe-mail` CLI (docs/PLAN.md §5.1): one
+record for the loopback IMAP/SMTP stand-ins. Ports come from the
+environment (EWE_STANDIN_IMAP_PORT, EWE_STANDIN_SMTP_PORT); `keyring` is
+whether the fake keyring file holds the password. With EWE_STANDIN_OLD_CLI=1
+it behaves like the shipped 0.50 tool: no `accounts` verb, an unknown verb
+prints `status` (configured, host, user, port, starttls, keyring)."""
+import json
+import os
+import sys
+
+HOST = "127.0.0.1"
+USER = "tester"
+IMAP = int(os.environ.get("EWE_STANDIN_IMAP_PORT", "0"))
+SMTP = int(os.environ.get("EWE_STANDIN_SMTP_PORT", "0"))
+
+
+def keyring_has():
+    path = os.environ.get("EWE_MAIL_FAKE_KEYRING")
+    if not path:
+        return False
+    try:
+        with open(path) as f:
+            return bool(json.load(f).get("%s\n%s" % (HOST, USER)))
+    except (OSError, ValueError):
+        return False
+
+
+def record():
+    return {"id": "imap:tester@example.org", "email": "tester@example.org", "name": "Tester",
+            "host": HOST, "port": IMAP, "starttls": False, "user": USER,
+            "smtp_host": HOST, "smtp_port": SMTP, "smtp_security": "tls", "smtp_user": USER,
+            "keyring": keyring_has()}
+
+
+def main(argv):
+    cmd = argv[0] if argv else "status"
+    if os.environ.get("EWE_STANDIN_OLD_CLI") == "1":
+        # the shipped tool: everything unknown is `status`
+        print(json.dumps({"ok": True, "configured": IMAP > 0, "host": HOST, "user": "tester@example.org",
+                          "port": IMAP, "starttls": False, "keyring": keyring_has()}))
+        return
+    if cmd == "accounts":
+        print(json.dumps({"ok": True, "accounts": [record()] if IMAP else []}))
+    elif cmd == "status":
+        r = record()
+        print(json.dumps({"ok": True, "configured": IMAP > 0, "host": r["host"], "user": r["user"], "port": r["port"],
+                          "starttls": False, "keyring": r["keyring"], "count": 1 if IMAP else 0}))
+    else:
+        print(json.dumps({"ok": False, "error": "usage", "message": "the stand-in knows accounts and status"}))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

@@ -10,3 +10,6 @@ src-tauri/gen/
 pkg/
 *.pkg.tar.*
 *.tar.gz
+
+# Python bytecode (the test stand-ins)
+__pycache__/

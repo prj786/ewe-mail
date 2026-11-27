@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""The tests' stand-in for `ewe-auth` (docs/PLAN.md §2, §5.2): a signed-in
+Google account me@gmail.example whose token is `fake-token` — the fake Gmail
+API accepts exactly that. EWE_STANDIN_MAIL_SCOPE sets `mail` (full | read |
+none; default full); EWE_STANDIN_OLD_AUTH=1 leaves `mail` and `scopes` out
+like the shipped tool; EWE_STANDIN_SIGNED_OUT=1 signs out."""
+import json
+import os
+import sys
+import time
+
+
+def main(argv):
+    cmd = argv[0] if argv else "status"
+    signed_in = os.environ.get("EWE_STANDIN_SIGNED_OUT") != "1"
+    scope = os.environ.get("EWE_STANDIN_MAIL_SCOPE", "full")
+    if cmd == "status":
+        out = {"configured": True, "client": "ewe", "keyring": True, "keyring_state": "unlocked",
+               "keyring_locked": False, "signed_in": signed_in,
+               "profile": {"name": "Me Myself", "email": "me@gmail.example", "picture": ""} if signed_in else {}}
+        if os.environ.get("EWE_STANDIN_OLD_AUTH") != "1":
+            out["scopes"] = {"full": ["https://www.googleapis.com/auth/gmail.modify"],
+                             "read": ["https://www.googleapis.com/auth/gmail.readonly"], "none": []}[scope]
+            out["mail"] = scope if signed_in else "none"
+        print(json.dumps(out))
+    elif cmd == "token":
+        if not signed_in:
+            print(json.dumps({"ok": False, "error": "not-signed-in"}))
+            return
+        if "--json" in argv:
+            print(json.dumps({"ok": True, "access_token": "fake-token", "expires_at": time.time() + 3600}))
+        else:
+            print("fake-token")
+    else:
+        print(json.dumps({"ok": False, "error": "usage"}))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

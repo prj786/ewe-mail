@@ -16,15 +16,30 @@
 //!   ewe-mail-app --version               one JSON line
 //!
 //! Every verb prints JSON and exits 0, like every ewe tool (rule 5).
-//! The contract is docs/PLAN.md.
+//! The contract is docs/PLAN.md. The engine (`sync.rs`) and what it leans
+//! on know nothing of Tauri; `commands.rs` is the thin layer between.
 
+pub mod accounts;
+pub mod cache;
+pub mod clean;
+mod commands;
+pub mod gmail;
+pub mod imap;
 mod launch;
-#[allow(dead_code)] // the helpers the backend uses; drop this when it lands
-mod tools;
+pub mod mime;
+pub mod settings;
+pub mod smtp;
+pub mod sync;
+pub mod threads;
+pub mod tools;
+pub mod types;
 
 use std::sync::Mutex;
 
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, DragDropEvent, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent,
+};
 
 use launch::Launch;
 
@@ -69,6 +84,14 @@ pub fn run() {
         return;
     }
     let first = launch::parse(&args);
+    let mail = match sync::Mail::open() {
+        Ok(m) => m,
+        Err(e) => {
+            // a cache that cannot be opened is no reason not to read mail
+            eprintln!("ewe-mail-app: {e}; working without a cache file");
+            sync::Mail::new(cache::Cache::in_memory().expect("an in-memory cache"))
+        }
+    };
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -85,7 +108,34 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .manage(Pending(Mutex::new(first)))
+        .manage(mail)
+        .on_window_event(|window, event| match event {
+            // files dropped on the window are the ones `attach_dropped` may take
+            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+                window.state::<sync::Mail>().dropped(paths);
+            }
+            // focus: the account list when stale, and a look for new mail
+            WindowEvent::Focused(true) => {
+                let mail = window.state::<sync::Mail>().inner().clone();
+                tauri::async_runtime::spawn(async move { mail.focus().await });
+            }
+            _ => {}
+        })
         .setup(|app| {
+            // the engine's events become the window's `mail` events (§3.3)
+            let handle = app.handle().clone();
+            let mut rx = app.state::<sync::Mail>().subscribe();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    match rx.recv().await {
+                        Ok(e) => {
+                            let _ = handle.emit("mail", e.payload());
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(_) => break,
+                    }
+                }
+            });
             show_main(app.handle());
             Ok(())
         })
@@ -93,6 +143,25 @@ pub fn run() {
             take_launch,
             tools::de_prefs,
             tools::theme_tokens,
+            commands::accounts,
+            commands::refresh_accounts,
+            commands::folders,
+            commands::conversations,
+            commands::thread,
+            commands::message,
+            commands::mark,
+            commands::move_to,
+            commands::send,
+            commands::attach_pick,
+            commands::attach_dropped,
+            commands::attachment_save,
+            commands::attachment_open,
+            commands::suggest,
+            commands::trust_sender,
+            commands::settings,
+            commands::set_setting,
+            commands::open_link,
+            commands::open_sync,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ewe Mail");
