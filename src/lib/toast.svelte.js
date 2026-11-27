@@ -9,9 +9,9 @@ let seq = 0;
  * tone: info | success | warning | danger. `action` = { label, run }.
  * Errors stay longer: there is something to read and maybe to do.
  */
-export function toast(message, tone = "info", action = null) {
+export function toast(message, tone = "info", action = null, timeout = null) {
   const t = ["success", "warning", "danger"].includes(tone) ? tone : "info";
-  const timeout = t === "danger" || t === "warning" || action ? 8000 : 4000;
+  if (!timeout) timeout = t === "danger" || t === "warning" || action ? 8000 : 4000;
   toasts.current = { id: ++seq, message: String(message), tone: t, action, timeout };
 }
 

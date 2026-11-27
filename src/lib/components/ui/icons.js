@@ -101,5 +101,35 @@ export const ICONS = {
   volumeOff: 0xE1AC, // volume-x
   disc: 0xE494, // disc-3
   mail: 0xE10F,
-  eject: 0xE10E // log-out: disconnect the phone's storage
+  eject: 0xE10E, // log-out: disconnect the phone's storage
+  // mail
+  mailOpen: 0xE363, // mail-open
+  mails: 0xE369,
+  inbox: 0xE0F7,
+  archive: 0xE041,
+  unarchive: 0xE2CD, // archive-restore
+  star: 0xE176,
+  starOff: 0xE2B0, // star-off
+  replyAll: 0xE22B, // reply-all
+  forward: 0xE229,
+  compose: 0xE4F0, // pencil-line
+  mailPlus: 0xE364, // mail-plus
+  mailCheck: 0xE361, // mail-check
+  mailWarning: 0xE367, // mail-warning
+  mailX: 0xE368, // mail-x
+  fileText: 0xE0CC, // file-text
+  tag: 0xE17F,
+  spam: 0xE159, // shield-ban
+  imageOff: 0xE1C0, // image-off
+  eye: 0xE0BA,
+  chevronUp: 0xE070, // chevron-up
+  folderInput: 0xE334, // folder-input: move to…
+  undo: 0xE2A1, // undo-2
+  atSign: 0xE04E, // at-sign
+  globe: 0xE0E8,
+  minus: 0xE11C,
+  signature: 0xE5F2,
+  bookmark: 0xE060,
+  flag: 0xE0D1,
+  login: 0xE10D // log-in
 };
