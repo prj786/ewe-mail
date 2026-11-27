@@ -65,3 +65,23 @@ export async function onFileDrop(cb) {
   const { getCurrentWebview } = await import("@tauri-apps/api/webview");
   return getCurrentWebview().onDragDropEvent((e) => cb({ type: e.payload.type, paths: e.payload.paths || [] }));
 }
+
+/**
+ * Closing the window while a message waits out its Undo: hold the close,
+ * send it, then close. `pending()` says whether anything waits; `flush()`
+ * sends it. Outside Tauri there is no close to hold.
+ */
+export async function onCloseHeld(pending, flush) {
+  if (mock() || !inTauri()) return () => {};
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  const win = getCurrentWindow();
+  return win.onCloseRequested(async (event) => {
+    if (!pending()) return;
+    event.preventDefault();
+    try {
+      await flush();
+    } finally {
+      await win.destroy();
+    }
+  });
+}

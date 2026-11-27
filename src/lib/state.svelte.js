@@ -751,9 +751,9 @@ async function flushSend(item) {
   }
 }
 
-/** the window is going: whatever is held goes now */
+/** the window is going: whatever is held goes now (resolves when it went) */
 export function flushAll() {
-  for (const item of [...app.outbox]) flushSend(item);
+  return Promise.all([...app.outbox].map((item) => flushSend(item)));
 }
 
 // ── settings ───────────────────────────────────────────────────────────────

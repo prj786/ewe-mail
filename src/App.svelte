@@ -86,6 +86,8 @@
     (async () => {
       off.push(await api.listen("mail", (e) => onEvent(e.payload)));
       off.push(await api.listen("launch", () => takeLaunch()));
+      // pagehide cannot wait for a send; the window's close can be held
+      off.push(await api.onCloseHeld(() => app.outbox.length > 0, flushAll));
       off.push(
         await api.onFileDrop((e) => {
           if (e.type === "enter" || e.type === "over") app.dropping = !!app.compose;
@@ -137,10 +139,10 @@
     {:else if !view.hasAccounts}
       <div class="center">
         <Empty icon="mail" title="No mail accounts yet" desc="Accounts are added in ewe Sync: Gmail through Google, anything else with its servers and password.">
-          {#if app.google.client}
-            <button type="button" class="ewe-btn ewe-btn--primary" disabled={!app.syncApp} onclick={() => openSync("google")}>Connect Google</button>
-          {/if}
-          <button type="button" class="ewe-btn {app.google.client ? 'ewe-btn--secondary' : 'ewe-btn--primary'}" disabled={!app.syncApp} onclick={() => openSync("mail")}>Add a mail account</button>
+          <!-- ewe Sync's Google page also says where your own client file goes
+               when there is none yet, so the button is always there -->
+          <button type="button" class="ewe-btn ewe-btn--primary" disabled={!app.syncApp} onclick={() => openSync("google")}>Connect Google</button>
+          <button type="button" class="ewe-btn ewe-btn--secondary" disabled={!app.syncApp} onclick={() => openSync("mail")}>Add a mail account</button>
         </Empty>
         {#if !app.syncApp}
           <p class="note">ewe Sync isn’t installed. Install it with Komble, then come back.</p>
