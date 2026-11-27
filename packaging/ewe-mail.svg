@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- ewe Mail — the app icon: a line glyph on a dark tile, like ewe Sync's.
+       Tile: design token surface-raised (#151411); glyph: text-primary (#faf9f6).
+       Glyph: lucide-static v1.40.0 "mail" (ISC) — the shell's Theme.icMail.
+       Regenerate the PNGs with scripts/gen-icons.sh. -->
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#151411"/>
+  <g transform="translate(15 15) scale(1.4166667)"
+     fill="none" stroke="#faf9f6" stroke-width="2.25"
+     stroke-linecap="round" stroke-linejoin="round">
+    <rect width="20" height="16" x="2" y="4" rx="2" />
+    <path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7" />
+  </g>
+</svg>

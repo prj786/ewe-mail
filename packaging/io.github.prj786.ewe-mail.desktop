@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=ewe Mail
+GenericName=Mail
+Comment=Your mail: Gmail and any other account, in one inbox
+Exec=ewe-mail-app %u
+Icon=io.github.prj786.ewe-mail
+Terminal=false
+Categories=Network;Email;
+MimeType=x-scheme-handler/mailto;
+Keywords=mail;email;inbox;gmail;imap;smtp;compose;ewe;ewe-mail;
+Actions=compose;
+StartupWMClass=ewe-mail-app
+
+[Desktop Action compose]
+Name=New message
+Exec=ewe-mail-app --compose
