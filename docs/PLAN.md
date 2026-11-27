@@ -480,7 +480,7 @@ differently from §5 (2026-11-27, branch `feat/ewe-mail-accounts`):
 
 ---
 
-## 6 · The plugin (`ewe.mail`, later)
+## 6 · The plugin (`ewe.mail`)
 
 - Inbox rows open `ewe-mail-app --open <account> INBOX <id>` when
   `ewe-mail-app` is on PATH, else what they do today.
@@ -508,8 +508,9 @@ differently from §5 (2026-11-27, branch `feat/ewe-mail-accounts`):
 |---|---|---|
 | skeleton (build, launch args, theme, icon, packaging) | orchestrator | done 2026-11-27 |
 | backend §4 | backend agent + orchestrator | built 2026-11-27 — all of §3.2/§3.3; unit tests, `tests/mail.sh` (IMAP + SMTP + Gmail stand-ins) and `tests/smoke.sh` green; the agent stopped at its usage limit, the orchestrator finished the gate (attachment names, content-sniffed Save-only, Tauri 2.12) |
-| window §3.4 + dev mock | window agent | built 2026-11-27: rail, list, reading pane (sandboxed HTML frame), compose + inline reply/forward, settings, keys, undo move/send, local drafts; `npm test` + `npm run build` green; not yet run inside Tauri |
-| core §5.1–5.3 | core agent | — |
-| ewe Sync §5.4 | core agent | — |
+| window §3.4 + dev mock | window agent | built 2026-11-27: rail, list, reading pane (sandboxed HTML frame), compose + inline reply/forward, settings, keys, undo move/send, local drafts; `npm test` + `npm run build` green; run inside Tauri 2026-11-27 (headless cage against the stand-ins; four fixes, commit 34c1b4c) |
+| core §5.1–5.3 | core agent | built 2026-11-27 — `ewe` branch `feat/ewe-mail-accounts` (d3cabb9 ewe-auth, 15ee36d ewe-conf, a2fd16b ewe-mail); `tests/ewe-mail-test.sh`, `ewe-auth-test.sh`, `ewe-conf-*` green |
+| ewe Sync §5.4 | core agent | built 2026-11-27 — `ewe-sync` branch `feat/mail-accounts` (07333ea, 8982205, 7410c22); build, clippy, cargo test green |
 | plugin §6 | orchestrator | built 2026-11-27 — `ewe-plugin-mail` branch `feat/ewe-mail-app` (00aa84e): rows + notifications open ewe Mail, `unseen --all`, Gmail + IMAP in one inbox; version bump at release |
-| vault, release | orchestrator | — |
+| vault | orchestrator | written 2026-11-27 — `project-map` branch `docs/ewe-mail` (a4d643b), decision 83, vault-check green |
+| release | orchestrator | waits: after the 0.50.2-beta wave and ISO; GitHub repo and its visibility are the owner's call |
