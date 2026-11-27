@@ -148,6 +148,7 @@ async function readAccounts(refresh = false) {
   if (mine !== accountsSeq) return false;
   accountsAt = Date.now();
   const list = r?.accounts || [];
+  const before = app.accounts.map((a) => a.id).join("\n");
   app.accounts = list;
   app.google = r?.google || app.google;
   app.syncApp = r?.sync_app !== false;
@@ -158,6 +159,10 @@ async function readAccounts(refresh = false) {
   }
   for (const a of list) if (!app.folders[a.id]) loadFolders(a.id);
   for (const id of Object.keys(app.folders)) if (!list.some((a) => a.id === id)) delete app.folders[id];
+  // Another set of accounts is another list. This also settles the start:
+  // a read the `accounts` event started can overtake boot's own, and then
+  // boot lists before any account is known (seen live, 2026-11-27).
+  if (app.boot === "ready" && list.map((a) => a.id).join("\n") !== before) loadRows();
   return true;
 }
 
@@ -599,9 +604,9 @@ function discardIfEmpty() {
 }
 
 /** a thread or folder changes under an inline reply: it becomes a draft */
-function parkCompose() {
+function parkCompose(any = false) {
   const c = app.compose;
-  if (!c || !c.inline) return;
+  if (!c || (!c.inline && !any)) return;
   clearTimeout(draftTimer);
   if (!keepable(c)) {
     drafts.remove(c.id);
@@ -612,7 +617,10 @@ function parkCompose() {
   drafts.save(c);
   app.localDrafts = drafts.load();
   app.compose = null;
-  toast("Your reply was kept as a draft.", "info", { label: "Open", run: () => continueDraft(c.id) });
+  toast(c.inline ? "Your reply was kept as a draft." : "Your message was kept as a draft.", "info", {
+    label: "Open",
+    run: () => continueDraft(c.id)
+  });
 }
 
 export function discardCompose(quiet = false) {
@@ -789,7 +797,9 @@ export function composeMailto(parts) {
   startCompose({ to: parts.to, cc: parts.cc, bcc: parts.bcc, subject: parts.subject, text: parts.body });
 }
 
-const asPeople = (v) => (Array.isArray(v) ? dedupe(v) : parseAddresses(v));
+// a launch's addresses are strings ("a@b", "Nino <a@b>"), the window's are people
+const asPeople = (v) =>
+  Array.isArray(v) ? dedupe(v.flatMap((x) => (typeof x === "string" ? parseAddresses(x) : [x]))) : parseAddresses(v);
 
 export async function takeLaunch() {
   let l;
@@ -804,6 +814,9 @@ export async function takeLaunch() {
   } else if (l.kind === "open") {
     try {
       const m = await api.message(l.account, l.folder, l.id);
+      // asked from outside (a notification, the plugin's row): the message
+      // wins over a new one being written, which stays as a draft
+      if (app.compose && !discardIfEmpty()) parkCompose(true);
       if (app.sel.account !== l.account || app.sel.folder !== l.folder) selectFolder(l.account, l.folder);
       openRow({ key: `${l.account}|${l.folder}|${m.thread}`, account: l.account, folder: l.folder, thread: m.thread });
     } catch (e) {

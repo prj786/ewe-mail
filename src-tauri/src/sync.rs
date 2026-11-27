@@ -855,11 +855,24 @@ impl Mail {
                 };
                 if !l.system && gmail_label_ok(&l.id) || l.system {
                     let name = if l.system {
-                        let n = l.name.to_lowercase();
-                        let mut c = n.chars();
-                        match c.next() {
-                            Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-                            None => String::new(),
+                        // Gmail's own names are ids ("DRAFT"): say them the
+                        // way every other account's folders read
+                        match role {
+                            "inbox" => "Inbox".to_string(),
+                            "starred" => "Starred".to_string(),
+                            "sent" => "Sent".to_string(),
+                            "drafts" => "Drafts".to_string(),
+                            "spam" => "Spam".to_string(),
+                            "trash" => "Trash".to_string(),
+                            "important" => "Important".to_string(),
+                            _ => {
+                                let n = l.name.to_lowercase();
+                                let mut c = n.chars();
+                                match c.next() {
+                                    Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+                                    None => String::new(),
+                                }
+                            }
                         }
                     } else {
                         l.name.rsplit('/').next().unwrap_or(&l.name).to_string()
@@ -1184,6 +1197,7 @@ impl Mail {
     ) -> Result<Value, String> {
         let offset = parse_offset(cursor);
         let ids = self.account_ids();
+
         let mut rows: Vec<Row> = Vec::new();
         let mut any_live = false;
         let mut any_offline = false;
@@ -1221,6 +1235,7 @@ impl Mail {
             .flatten()
         {
             let (rs, live, offline, has_more, id, fid) = part;
+
             rows.extend(rs);
             any_live |= live;
             any_offline |= offline;
