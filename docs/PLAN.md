@@ -318,11 +318,20 @@ when the thread is opened (look them up by Message-ID in the Sent folder,
   `style` attributes and `<style>` blocks may stay (the frame's CSP limits
   what CSS can fetch). Links keep `href` (http, https, mailto).
 - `remote` = the cleaned HTML still names an http(s) picture, font or
-  background.
+  background — read as the engine reads it (entities undone, CSS escapes
+  and line continuations decoded, the spaces a URL parser drops skipped).
+  It only decides whether the "Pictures are hidden" bar is offered.
+- **Pictures load only when the person said so**: Show for this message,
+  Always for this sender, or `remote_images = always`. Never because
+  `remote` is false — a text scan can miss what the engine still fetches
+  (0.1.0 did: `url(\68ttp://…)`, `src=" http://…"`, `url("\⏎http://…")`
+  loaded unasked; fixed in 0.1.1). A mail called local gets `img-src
+  data:` like any other.
 - The window shows the HTML in `<iframe sandbox="allow-same-origin"
   srcdoc=…>` — **never `allow-scripts`** — with its own CSP meta first in
   the document: `default-src 'none'; style-src 'unsafe-inline'; img-src
-  data:` (plus `https: http:` when pictures are allowed); `font-src data:`.
+  data:` (plus `https: http:` only when the person allowed pictures);
+  `font-src data:`.
   The parent catches clicks inside the frame (same origin, no script in
   it): http(s) → `open_link`, `mailto:` → compose, anything else nothing.
   The app's own CSP (`tauri.conf.json`) is the outer limit: it already

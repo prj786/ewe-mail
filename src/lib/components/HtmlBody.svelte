@@ -8,7 +8,7 @@
    * paper in both themes; the colours come from the tokens on <html>.
    */
   import { onMount, tick } from "svelte";
-  import { parseMailto } from "../mail.js";
+  import { parseMailto, frameCsp } from "../mail.js";
 
   let { html = "", pictures = false, openLink = () => {}, mailto = () => {} } = $props();
 
@@ -33,9 +33,9 @@
       return t.replace(/\ssrc\s*=\s*(["'])\s*https?:[^"']*\1/i, ` src="${blank(1, 1)}" hidden`);
     });
   const doc = $derived.by(() => {
-    const img = pictures ? "img-src data: https: http:" : "img-src data:";
+    // `pictures` is the person's say (view.picturesAllowed), never the scan's
     const body = pictures ? html : blanked(html);
-    const csp = `default-src 'none'; style-src 'unsafe-inline'; ${img}; font-src data:`;
+    const csp = frameCsp(pictures);
     // paper and ink from the neutral scale (the same in both schemes); the
     // frame can load no font (font-src data:), so the system face stands in;
     // links keep the browser's own blue — mail HTML assumes white anyway

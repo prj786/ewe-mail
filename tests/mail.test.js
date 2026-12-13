@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
   parseAddress, parseAddresses, formatPerson, shortName, peopleLine, initials, stripPrefixes, replySubject, forwardSubject,
   quoteLines, replyBody, forwardBody, replyRecipients, replyAllRecipients, withSignature, swapSignature, when, fileSize,
-  highlight, linkify, parseMailto, dedupe, fileIcon
+  highlight, linkify, parseMailto, dedupe, fileIcon, picturesAllowed, frameCsp
 } from "../src/lib/mail.js";
 
 const ME = ["ana@example.org", "Ana.Beridze@gmail.com"];
@@ -202,4 +202,44 @@ test("mailto: links become a message", () => {
   assert.equal(m.body, "Hello there");
   assert.equal(parseMailto("https://x.org"), null);
   assert.deepEqual(parseMailto("mailto:").to, []);
+});
+
+// 0.1.1: pictures load only when the person said so. 0.1.0 let a mail the
+// back end's scan called local (`remote: false`) load anything — and the
+// scan missed `url(\68ttp://…)`, `src=" http://…"`, `url("\<newline>http…")`.
+test("pictures: a mail the scan calls local still loads nothing from the web", () => {
+  const ask = { remoteImages: "ask", trusted: {}, shown: {} };
+  const local = { id: "m1", remote: false, trusted: false, from: { name: "News", email: "news@example.org" } };
+  assert.equal(picturesAllowed(local, ask), false);
+  assert.equal(picturesAllowed({ ...local, remote: undefined }, ask), false);
+  assert.equal(picturesAllowed(local), false, "no settings read yet = ask");
+  assert.equal(picturesAllowed(null, ask), false);
+  assert.equal(picturesAllowed(undefined, ask), false);
+  // and its frame's CSP lets only inline data: pictures through
+  const csp = frameCsp(picturesAllowed(local, ask));
+  assert.match(csp, /img-src data:;/);
+  assert.doesNotMatch(csp, /https?:/);
+  assert.match(csp, /^default-src 'none';/);
+  assert.match(csp, /font-src data:$/);
+});
+
+test("pictures: a remote mail waits for Show, Always for the sender, or the setting", () => {
+  const m = { id: "m2", remote: true, trusted: false, from: { name: "Shop", email: "Deals@Shop.example" } };
+  assert.equal(picturesAllowed(m, { remoteImages: "ask" }), false);
+  assert.equal(picturesAllowed(m, { remoteImages: "ask", shown: { m3: true } }), false, "Show is per message");
+  assert.equal(picturesAllowed(m, { remoteImages: "ask", trusted: { "other@shop.example": true } }), false);
+  assert.equal(picturesAllowed(m, { remoteImages: "never" }), false, "an unknown setting is not always");
+});
+
+test("pictures: Show, Always and always each let them load — local or not", () => {
+  for (const remote of [true, false]) {
+    const m = { id: "m4", remote, trusted: false, from: { name: "Nino", email: "Nino@Example.org" } };
+    assert.equal(picturesAllowed(m, { remoteImages: "ask", shown: { m4: true } }), true, `Show (remote ${remote})`);
+    assert.equal(picturesAllowed(m, { remoteImages: "ask", trusted: { "nino@example.org": true } }), true, `Always this session (remote ${remote})`);
+    assert.equal(picturesAllowed({ ...m, trusted: true }, { remoteImages: "ask" }), true, `Always, remembered (remote ${remote})`);
+    assert.equal(picturesAllowed(m, { remoteImages: "always" }), true, `the setting (remote ${remote})`);
+  }
+  assert.equal(frameCsp(true), "default-src 'none'; style-src 'unsafe-inline'; img-src data: https: http:; font-src data:");
+  assert.equal(frameCsp(false), "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:");
+  assert.equal(frameCsp("yes"), frameCsp(false), "only a real true opens the web");
 });
