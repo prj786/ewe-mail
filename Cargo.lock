@@ -1574,6 +1574,7 @@ dependencies = [
  "jiff",
  "libewe",
  "mail-core",
+ "parley",
  "serde",
  "serde_json",
  "tokio",

@@ -35,6 +35,9 @@ blitz-dom = { version = "=0.3.0-beta.7", default-features = false, features = ["
 blitz-html = "=0.3.0-beta.7"
 blitz-paint = { version = "=0.3.0-beta.7", default-features = false, features = ["svg"] }
 blitz-traits = "=0.3.0-beta.7"
+# Blitz's text layout: a body's selection and the find's boxes come from
+# Parley's selection geometry (body/text.rs); the same version Blitz uses.
+parley = { version = "=0.14.0", default-features = false, features = ["std"] }
 anyrender = "0.16"
 anyrender_vello_cpu = "0.20"
 data-url = "0.3"
