@@ -35,6 +35,11 @@ pub enum Step {
     Reply(String, compose::Mode),
     Settings,
     Mark(String, Mark),
+    /// Ctrl+F, this text typed (the find slice).
+    Find(String),
+    /// Select in the newest message from the start of one text to the end
+    /// of another (their first matches).
+    SelectText(String, String),
 }
 
 /// The scene's name without its `-w<W>` size.
@@ -134,6 +139,20 @@ pub fn step(scene: &str) -> Option<Step> {
             Some(Step::Reply("103".into(), compose::Mode::Forward)),
         ),
         "settings" | "settings-scope" | "settings-auth" | "settings-nosync" => Some(Step::Settings),
+        // the find slice (new: 0.1.0 had no find bar; its selection was WebKit's)
+        "find-html" => open("t-wool", Some(Step::Find("omalo".into()))),
+        "find-none" => open("t-wool", Some(Step::Find("zzzz".into()))),
+        "find-plain" => open("t-long", Some(Step::Find("corner".into()))),
+        // the first match below the fold: scrolled to, its tiles painted
+        "find-scroll" => open("t-wool", Some(Step::Find("unsubscribe".into()))),
+        "select-html" => open(
+            "t-order",
+            Some(Step::SelectText("Chikhirtma".into(), "6.50".into())),
+        ),
+        "select-plain" => open(
+            "t-long",
+            Some(Step::SelectText("Yes — thyme".into(), "takes over.".into())),
+        ),
         // measuring: a heavy newsletter (not in the reference set)
         "heavy" => Some(Step::Open(key(W, "Newsletters", "w-heavy"), None)),
         "heavy-pictures" => Some(Step::Open(
@@ -236,6 +255,25 @@ pub fn run(app: &mut MailApp, core: &Core, step: Step) -> Task<Message> {
         Step::Reply(id, mode) => Task::done(Message::Compose(compose::Msg::Reply(id, mode))),
         Step::Settings => Task::done(Message::ToggleSettings),
         Step::Mark(key, m) => Task::done(Message::MarkRow(key, m)),
+        Step::Find(q) => Task::batch([
+            Task::done(Message::Find(crate::find::Msg::Open)),
+            Task::done(Message::Find(crate::find::Msg::Query(q.into()))),
+        ]),
+        Step::SelectText(from, to) => {
+            let Some(id) = app
+                .open
+                .as_ref()
+                .and_then(|o| o.messages.last())
+                .map(|m| m.id.clone())
+            else {
+                return Task::none();
+            };
+            Task::done(Message::Find(crate::find::Msg::SelectText(
+                id,
+                (from.into(), 0),
+                (to.into(), 0),
+            )))
+        }
     }
 }
 

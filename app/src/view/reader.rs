@@ -6,7 +6,6 @@
 //! attachments as chips (Open, Save). Nothing open: "Choose a conversation".
 
 use ewe::iced::font::Weight;
-use ewe::iced::widget::text::Span;
 use ewe::iced::widget::{
     Column, Row, button as iced_button, column, container, row, scrollable, space, text,
 };
@@ -14,7 +13,7 @@ use ewe::iced::{Alignment, Length, Padding, Pixels};
 use ewe::prelude::*;
 use ewe::theme::Text as TextClass;
 use ewe::widget::{MenuAt, Placement, button, empty_state, menu, menu_at, menu_item, spinner};
-use mail_core::text::{file_icon, file_size, format_person, full_name, glance, linkify};
+use mail_core::text::{file_icon, file_size, format_person, full_name, glance};
 use mail_core::types::{AttachmentInfo, Message as Mail, Person};
 
 use super::{Look, clip, icon_btn, line, style};
@@ -191,29 +190,10 @@ fn details<'a>(app: &'a MailApp, m: &'a Mail) -> Element<'a, Message> {
     .into()
 }
 
-/// A plain-text body: `pre-wrap`, its web links as links.
-fn plain<'a>(m: &'a Mail) -> Element<'a, Message> {
-    let t = ewe::theme::tokens();
-    let s = &t.size;
-    let link = ewe::theme::color(t.color.accent_text);
-    let spans: Vec<Span<'a, String, ewe::iced::Font>> = linkify(&m.text)
-        .into_iter()
-        .map(|p| match p.url {
-            Some(url) => ewe::iced::widget::span(p.text)
-                .color(link)
-                .underline(true)
-                .link(url),
-            None => ewe::iced::widget::span(p.text),
-        })
-        .collect();
-    ewe::widget::rich_text(spans)
-        .size(s.font_md)
-        .line_height(Pixels(s.line_lg))
-        .wrapping(text::Wrapping::WordOrGlyph)
-        .class(TextClass::Primary)
-        .on_link_click(|u: String| Message::Link(u.into()))
-        .width(Length::Fill)
-        .into()
+/// A plain-text body: `pre-wrap`, its web links as links; selectable and
+/// searched by the find (the find slice's widget: [`crate::find::plain`]).
+fn plain<'a>(app: &'a MailApp, m: &'a Mail) -> Element<'a, Message> {
+    crate::find::plain::view(app, m)
 }
 
 /// An HTML body on its paper (`.paper`): the painted tiles; while the first
@@ -223,13 +203,20 @@ fn html<'a>(app: &'a MailApp, m: &'a Mail) -> Element<'a, Message> {
     let id = m.id.clone();
     let inside: Element<'a, Message> = match app.bodies.get(&m.id) {
         Some(b) if !b.tiles.is_empty() => {
-            let (i1, i2, i3) = (id.clone(), id.clone(), id.clone());
-            body::view(
-                b,
-                move |p| Message::Body(i1.clone(), BodyMsg::Moved(p)),
-                Message::Body(i2, BodyMsg::Left),
-                Message::Body(i3, BodyMsg::Press),
-            )
+            container(body::view(b, crate::find::marks(app, &m.id), move |e| {
+                Message::Body(
+                    id.clone(),
+                    match e {
+                        body::Event::Moved(p) => BodyMsg::Moved(p),
+                        body::Event::Left => BodyMsg::Left,
+                        body::Event::Click => BodyMsg::Press,
+                        body::Event::Select(op) => BodyMsg::Select(op),
+                        body::Event::Visible(t, b) => BodyMsg::Visible(t, b),
+                    },
+                )
+            }))
+            .id(crate::find::body_id(&m.id))
+            .into()
         }
         _ => space()
             .width(Length::Fill)
@@ -581,7 +568,7 @@ fn message<'a>(app: &'a MailApp, m: &'a Mail, expanded: bool, last: bool) -> Ele
     let body: Element<'a, Message> = if m.html.is_some() {
         html(app, m)
     } else {
-        plain(m)
+        plain(app, m)
     };
     col = col.push(
         container(body)
@@ -774,13 +761,17 @@ fn conversation<'a>(app: &'a MailApp, one_pane: bool) -> Element<'a, Message> {
         .id(CONV)
         .width(Length::Fill)
         .height(Length::Fill);
-    let page = column![
+    let mut page = column![
         head,
         container(space().width(Length::Fill).height(t.shape.border_1)).class(style::line()),
-        conv
     ]
     .width(Length::Fill)
     .height(Length::Fill);
+    // the find bar (Ctrl+F), under the header
+    if let Some(bar) = crate::find::bar(app) {
+        page = page.push(bar);
+    }
+    let page = page.push(conv);
 
     // the menus the window holds open (a scene can open them too)
     let open = match &app.menu {

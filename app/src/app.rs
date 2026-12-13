@@ -28,7 +28,7 @@ use crate::body::{self, Body, Want, engine::Piece, prepare::Paper};
 use crate::demo::{Demo, Params};
 use crate::launch::Launch;
 use crate::when::Clock;
-use crate::{compose, events, layout, shot};
+use crate::{compose, events, find, layout, shot};
 
 pub use crate::keys::Key;
 
@@ -170,6 +170,13 @@ pub enum BodyMsg {
     Moved(Point),
     Left,
     Press,
+    /// A selection step on its paper (find slice).
+    Select(body::text::SelectOp),
+    /// The part of its document in view, CSS px (top, bottom).
+    Visible(f32, f32),
+    /// The painter's answer to a selection step or a find: (the paint's
+    /// generation, the selection's or the find's sequence, the answer).
+    Answer(u64, u64, body::worker::Answer),
 }
 
 #[derive(Debug, Clone)]
@@ -216,6 +223,8 @@ pub enum Message {
     OpenSync(String),
     Done(Result<(), String>, &'static str),
     Compose(compose::Msg),
+    /// Find in a message, select, copy (find slice).
+    Find(find::Msg),
     ToggleSettings,
     /// The Settings page's own (settings.rs).
     SettingsPage(crate::settings::Msg),
@@ -267,6 +276,8 @@ pub struct MailApp {
     /// The Settings page: its signature fields and writes.
     pub settings_page: crate::settings::State,
     pub compose: compose::State,
+    /// The find bar and the conversation's selection.
+    pub find: find::State,
     pub toasts: Toasts<Message>,
     // the window
     pub window: Size,
@@ -365,6 +376,7 @@ impl MailApp {
             settings_ready: false,
             settings_page: crate::settings::State::default(),
             compose: compose::State::default(),
+            find: find::State::default(),
             toasts: Toasts::new().with_limit(1),
             window,
             scale: 1.0,
@@ -1119,13 +1131,32 @@ impl MailApp {
             if body.needs(&want) {
                 let (job, cancel, generation) = body.start(&html, &want, &self.paper);
                 let key = id.clone();
-                t.push(Task::run(body::worker::paint(job, cancel), move |p| {
-                    Message::Body(key.clone(), BodyMsg::Piece(generation, p))
-                }));
+                t.push(Task::run(
+                    body::worker::paint(job, generation, cancel),
+                    move |p| Message::Body(key.clone(), BodyMsg::Piece(generation, p)),
+                ));
             }
             tasks.extend(t);
         }
         Task::batch(tasks)
+    }
+
+    /// Ask the painter for a body's tiles near the view that are not
+    /// painted yet (long mails are painted as they scroll into view).
+    fn more_tiles(&mut self, id: &str) -> Task<Message> {
+        let Some(b) = self.bodies.get_mut(id) else {
+            return Task::none();
+        };
+        let want = b.wanted_tiles();
+        if want.is_empty() {
+            return Task::none();
+        }
+        let generation = b.generation;
+        let key = id.to_string();
+        Task::perform(body::worker::tiles(generation, want), move |p| match p {
+            Some(p) => Message::Body(key.clone(), BodyMsg::Piece(generation, p)),
+            None => Message::Nothing,
+        })
     }
 
     fn body_msg(&mut self, id: String, m: BodyMsg) -> Task<Message> {
@@ -1134,15 +1165,22 @@ impl MailApp {
                 let Some(b) = self.bodies.get_mut(&id) else {
                     return Task::none();
                 };
-                let first = matches!(piece, Piece::Tiles(_)) && b.tiles_pending();
-                let done = b.take(generation, piece);
-                if first {
-                    crate::trace::mark("body-first");
+                let took = b.take(generation, piece);
+                match took {
+                    body::Took::Stale | body::Took::Laid => return Task::none(),
+                    body::Took::Gone => return self.paint_bodies(),
+                    body::Took::Shown => crate::trace::mark("body-first"),
+                    body::Took::Tiles => {}
+                    body::Took::Done => crate::trace::mark("body-done"),
                 }
-                if !done {
-                    return Task::none();
+                let mut tasks = vec![self.more_tiles(&id)];
+                if took == body::Took::Shown {
+                    tasks.push(find::body_shown(self, &id));
                 }
-                crate::trace::mark("body-done");
+                body::evict(&mut self.bodies, body::TILE_BUDGET);
+                if took != body::Took::Done {
+                    return Task::batch(tasks);
+                }
                 // done: pictures allowed and not fetched yet → fetch them
                 let allowed = self
                     .open
@@ -1150,20 +1188,34 @@ impl MailApp {
                     .and_then(|o| o.messages.iter().find(|m| m.id == id))
                     .is_some_and(|m| self.pictures_allowed(m));
                 let Some(b) = self.bodies.get_mut(&id) else {
-                    return Task::none();
+                    return Task::batch(tasks);
                 };
-                if allowed && b.pictures.is_none() && !b.fetching {
+                if allowed && b.pictures.is_none() && !b.fetching && b.wanted.is_empty() {
+                    // no web picture in it: nothing to fetch, nothing to paint again
+                    b.pictures = Some(Pictures::default());
+                } else if allowed && b.pictures.is_none() && !b.fetching {
                     let urls = b.wanted.clone();
                     b.fetching = true;
                     let key = id.clone();
-                    return ask(
+                    tasks.push(ask(
                         &self.api,
                         move |api| async move { api.pictures(urls).await },
                         move |p| Message::Body(key.clone(), BodyMsg::Pictures(p)),
-                    );
+                    ));
                 }
-                Task::none()
+                Task::batch(tasks)
             }
+            BodyMsg::Visible(top, bottom) => {
+                let Some(b) = self.bodies.get_mut(&id) else {
+                    return Task::none();
+                };
+                b.visible = Some((top, bottom));
+                let t = self.more_tiles(&id);
+                body::evict(&mut self.bodies, body::TILE_BUDGET);
+                t
+            }
+            BodyMsg::Select(op) => find::select(self, &id, op),
+            BodyMsg::Answer(generation, seq, a) => find::answer(self, &id, generation, seq, a),
             BodyMsg::Pictures(p) => {
                 let Some(b) = self.bodies.get_mut(&id) else {
                     return Task::none();
@@ -1322,6 +1374,8 @@ impl MailApp {
             Key::Back => {
                 if self.menu.is_some() {
                     self.menu = None;
+                } else if self.find.shown(self) {
+                    return find::update(self, find::Msg::Close);
                 } else if self.compose.is_open() {
                     return self.update_compose(compose::Msg::Escape);
                 } else if self.open.is_some() {
@@ -1712,6 +1766,7 @@ impl App for MailApp {
                 Task::none()
             }
             Message::Compose(m) => self.update_compose(m),
+            Message::Find(m) => find::update(self, m),
             Message::ToggleSettings => crate::settings::toggle(self),
             Message::SettingsPage(m) => crate::settings::update(self, m),
             Message::Key(k) => self.key(k),
@@ -1790,6 +1845,7 @@ impl App for MailApp {
         ];
         subs.push(crate::keys::subscription());
         subs.push(compose::subscription(self));
+        subs.push(find::subscription());
         Subscription::batch(subs)
     }
 
