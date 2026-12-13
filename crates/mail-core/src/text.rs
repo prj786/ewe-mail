@@ -1,9 +1,12 @@
 //! The page's pure helpers (`src/lib/mail.js`) in Rust: people, names, the
-//! avatar's letters, sizes, search highlighting, links in text, `mailto:`.
+//! avatar's letters, sizes, search highlighting, links in text, `mailto:`,
+//! and what writing a message needs — Re:/Fwd: subjects, the quote of a
+//! reply or a forward, who a reply goes to, the signature once.
 //! No toolkit, no locale (the dates the window shows are the app's: ICU, as
-//! the page's `Intl` was). `tests/mail.test.js`'s cases are the tests here.
+//! the page's `Intl` was; a quote's date is always the page's en-GB one).
+//! `tests/mail.test.js`'s cases are the tests here.
 
-use crate::types::Person;
+use crate::types::{Message, Person};
 
 // ── people ──────────────────────────────────────────────────────────────
 
@@ -325,6 +328,355 @@ pub fn web_link_ok(url: &str) -> bool {
         && (lower.starts_with("http://") || lower.starts_with("https://"))
 }
 
+// ── subjects ────────────────────────────────────────────────────────────
+
+/// `^\s*((re|aw|sv|antw|ref|fwd?|fw|wg|tr|vs)\s*(\[\d+\])?\s*:\s*)+`, case
+/// insensitive: the length of one such prefix at the start of `s`.
+fn prefix_len(s: &str) -> Option<usize> {
+    const WORDS: [&str; 10] = [
+        "re", "aw", "sv", "antw", "ref", "fwd", "fw", "wg", "tr", "vs",
+    ];
+    let b = s.as_bytes();
+    for w in WORDS {
+        let n = w.len();
+        if b.len() < n || !b[..n].eq_ignore_ascii_case(w.as_bytes()) {
+            continue;
+        }
+        let mut i = n;
+        let skip_ws = |mut i: usize| {
+            while i < b.len() && (b[i] as char).is_ascii_whitespace() {
+                i += 1;
+            }
+            i
+        };
+        i = skip_ws(i);
+        if i < b.len() && b[i] == b'[' {
+            let mut j = i + 1;
+            while j < b.len() && b[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j > i + 1 && j < b.len() && b[j] == b']' {
+                i = j + 1;
+            }
+        }
+        i = skip_ws(i);
+        if i < b.len() && b[i] == b':' {
+            return Some(skip_ws(i + 1));
+        }
+    }
+    None
+}
+
+/// "Re: Re: Fwd: Dinner" → "Dinner".
+pub fn strip_prefixes(subject: &str) -> String {
+    let lead = subject.len() - subject.trim_start().len();
+    let mut rest = &subject[lead..];
+    let mut any = false;
+    while let Some(n) = prefix_len(rest) {
+        rest = &rest[n..];
+        any = true;
+    }
+    if any {
+        rest.trim().to_string()
+    } else {
+        subject.trim().to_string()
+    }
+}
+
+/// A subject that never piles up: "Re: Dinner", whatever it was before.
+pub fn reply_subject(subject: &str) -> String {
+    let base = strip_prefixes(subject);
+    if base.is_empty() {
+        "Re:".into()
+    } else {
+        format!("Re: {base}")
+    }
+}
+
+/// "Fwd: Dinner", whatever it was before.
+pub fn forward_subject(subject: &str) -> String {
+    let base = strip_prefixes(subject);
+    if base.is_empty() {
+        "Fwd:".into()
+    } else {
+        format!("Fwd: {base}")
+    }
+}
+
+// ── quoting ─────────────────────────────────────────────────────────────
+
+/// (year, month 1–12, day) of a day counted from 1970-01-01.
+fn civil(days: i64) -> (i64, usize, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m as usize, d)
+}
+
+/// "Thu, 27 Nov 2026 at 14:20" — the date in a quote's header, as the page's
+/// `quoteDate` wrote it (always en-GB: the page never passed a locale), at
+/// `offset_secs` from UTC (the person's zone at that moment).
+pub fn quote_date(ms: i64, offset_secs: i32) -> String {
+    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec",
+    ];
+    let secs = ms.div_euclid(1000) + i64::from(offset_secs);
+    let days = secs.div_euclid(86_400);
+    let of_day = secs.rem_euclid(86_400);
+    let (y, m, d) = civil(days);
+    // 1970-01-01 was a Thursday
+    let wd = (days + 4).rem_euclid(7) as usize;
+    format!(
+        "{}, {d} {} {y} at {:02}:{:02}",
+        DAYS[wd],
+        MONTHS[m - 1],
+        of_day / 3600,
+        of_day % 3600 / 60
+    )
+}
+
+fn unix_lines(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// Every line of the text behind "> " (">" again in front of a quoted one).
+pub fn quote_lines(text: &str) -> String {
+    unix_lines(text)
+        .trim_end()
+        .split('\n')
+        .map(|l| {
+            if l.starts_with('>') {
+                format!(">{l}")
+            } else {
+                format!("> {l}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The body of a reply: two empty lines to write in, then the quote.
+pub fn reply_body(m: &Message, offset_secs: i32) -> String {
+    let mut who = full_name(&m.from);
+    if who.is_empty() {
+        who = "they".into();
+    }
+    format!(
+        "\n\nOn {}, {who} wrote:\n{}",
+        quote_date(m.date, offset_secs),
+        quote_lines(&m.text)
+    )
+}
+
+/// The body of a forward: a header block over the message as it was.
+pub fn forward_body(m: &Message, offset_secs: i32) -> String {
+    let line = |k: &str, v: String| {
+        if v.is_empty() {
+            String::new()
+        } else {
+            format!("{k}: {v}\n")
+        }
+    };
+    let list = |people: &[Person]| {
+        people
+            .iter()
+            .map(format_person)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let head = format!(
+        "---------- Forwarded message ----------\n{}{}{}{}{}",
+        line("From", format_person(&m.from)),
+        line("Date", quote_date(m.date, offset_secs)),
+        line("Subject", m.subject.clone()),
+        line("To", list(&m.to)),
+        line("Cc", list(&m.cc)),
+    );
+    format!("\n\n{head}\n{}\n", unix_lines(&m.text).trim_end())
+}
+
+// ── who a reply goes to ─────────────────────────────────────────────────
+
+/// People without duplicates (by address) and without my own addresses.
+pub fn dedupe(people: &[Person], mine: &[String]) -> Vec<Person> {
+    let mut out: Vec<Person> = Vec::new();
+    for p in people {
+        if p.email.is_empty()
+            || is_mine(&p.email, mine)
+            || out.iter().any(|q| same_email(&q.email, &p.email))
+        {
+            continue;
+        }
+        out.push(Person {
+            name: p.name.clone(),
+            email: p.email.clone(),
+        });
+    }
+    out
+}
+
+/// Reply: to Reply-To, else From; a message I sent myself goes back to its
+/// To. (To, Cc.)
+pub fn reply_recipients(m: &Message, mine: &[String]) -> (Vec<Person>, Vec<Person>) {
+    if !m.from.email.is_empty() && is_mine(&m.from.email, mine) {
+        return (dedupe(&m.to, mine), vec![]);
+    }
+    let target = if m.reply_to.is_empty() {
+        std::slice::from_ref(&m.from)
+    } else {
+        &m.reply_to[..]
+    };
+    (dedupe(target, mine), vec![])
+}
+
+/// Reply all: the sender (or Reply-To) plus everyone in To, minus my own
+/// addresses, no duplicates; Cc keeps its people, minus mine and anyone in
+/// To. A note to myself still goes to me. (To, Cc.)
+pub fn reply_all_recipients(m: &Message, mine: &[String]) -> (Vec<Person>, Vec<Person>) {
+    let mut all: Vec<Person> = if m.reply_to.is_empty() {
+        vec![m.from.clone()]
+    } else {
+        m.reply_to.clone()
+    };
+    all.extend(m.to.iter().cloned());
+    let mut to = dedupe(&all, mine);
+    if to.is_empty() {
+        to = dedupe(&m.to, &[]);
+    }
+    let cc = dedupe(&m.cc, mine)
+        .into_iter()
+        .filter(|p| !to.iter().any(|q| same_email(&q.email, &p.email)))
+        .collect();
+    (to, cc)
+}
+
+// ── the signature ───────────────────────────────────────────────────────
+
+const SIG_SEP: &str = "\n\n-- \n";
+
+/// Where `\n\nOn … wrote:\n` starts (the `…` one line, not empty).
+fn reply_quote_at(text: &str) -> Option<usize> {
+    let mut from = 0;
+    while let Some(i) = text[from..].find("\n\nOn ").map(|i| i + from) {
+        let rest = &text[i + 5..];
+        if let Some(nl) = rest.find('\n') {
+            let line = &rest[..nl];
+            if line.len() > " wrote:".len() && line.ends_with(" wrote:") {
+                return Some(i);
+            }
+        }
+        from = i + 1;
+    }
+    None
+}
+
+/// Where `\n\n-----… <words> -----…\n` starts: five dashes or more, then
+/// ` Forwarded message ` and five dashes or more (`words` `None`: any line of
+/// five dashes or more, the page's looser test in Compose.svelte).
+fn forward_quote_at(text: &str, words: Option<&str>) -> Option<usize> {
+    let mut from = 0;
+    while let Some(i) = text[from..].find("\n\n-----").map(|i| i + from) {
+        let rest = &text[i + 2..];
+        let dashes = rest.len() - rest.trim_start_matches('-').len();
+        let after = &rest[dashes..];
+        match words {
+            None => return Some(i),
+            Some(w) => {
+                if let Some(tail) = after.strip_prefix(w) {
+                    let more = tail.len() - tail.trim_start_matches('-').len();
+                    if more >= 5 && tail[more..].starts_with('\n') {
+                        return Some(i);
+                    }
+                }
+            }
+        }
+        from = i + 1;
+    }
+    None
+}
+
+/// Where the quote of a reply or a forward starts in a text, if it has one.
+fn quote_at(text: &str) -> Option<usize> {
+    match (
+        reply_quote_at(text),
+        forward_quote_at(text, Some(" Forwarded message ")),
+    ) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+/// The signature under the text, once: a text that already carries it is
+/// left; a reply puts it between what I write and the quote.
+pub fn with_signature(text: &str, signature: &str) -> String {
+    let sig = signature.trim_end();
+    if sig.is_empty() {
+        return text.to_string();
+    }
+    let block = format!("{SIG_SEP}{sig}");
+    if text.contains(&block) {
+        return text.to_string();
+    }
+    if let Some(q) = quote_at(text) {
+        return format!("{}{block}{}", &text[..q], &text[q..]);
+    }
+    format!("{}{block}", text.trim_end())
+}
+
+/// The From account changed: its signature replaces the old one (or is
+/// added); an unknown old signature is left alone.
+pub fn swap_signature(text: &str, old: &str, new: &str) -> String {
+    let (old, new) = (old.trim_end(), new.trim_end());
+    let block = format!("{SIG_SEP}{old}");
+    if !old.is_empty() && text.contains(&block) {
+        let to = if new.is_empty() {
+            String::new()
+        } else {
+            format!("{SIG_SEP}{new}")
+        };
+        return text.replacen(&block, &to, 1);
+    }
+    with_signature(text, new)
+}
+
+/// What the person typed: the text without the signature and the quoted
+/// message (the page's `typed`: is this reply worth keeping as a draft?).
+pub fn typed_part(text: &str) -> String {
+    let mut t = text;
+    if let Some(i) = t.find(SIG_SEP) {
+        t = &t[..i];
+    }
+    if let Some(i) = reply_quote_at(t) {
+        t = &t[..i];
+    }
+    if let Some(i) = forward_quote_at(t, Some(" Forwarded message ")) {
+        t = &t[..i];
+    }
+    t.trim().to_string()
+}
+
+/// Did the person write anything (Compose.svelte's `saidSomething`: as
+/// [`typed_part`], but any line of five dashes ends it)?
+pub fn said_something(text: &str) -> bool {
+    let mut t = text;
+    if let Some(i) = t.find(SIG_SEP) {
+        t = &t[..i];
+    }
+    if let Some(i) = reply_quote_at(t) {
+        t = &t[..i];
+    }
+    if let Some(i) = forward_quote_at(t, None) {
+        t = &t[..i];
+    }
+    !t.trim().is_empty()
+}
+
 // ── addresses ───────────────────────────────────────────────────────────
 
 fn email_like(s: &str) -> Option<(usize, usize)> {
@@ -606,5 +958,219 @@ mod tests {
             "\"Abashidze, Nino\" <n@e.org>"
         );
         assert_eq!(glance("  a\n\n b  c ", 4), "a b ");
+    }
+
+    // ── writing (tests/mail.test.js) ────────────────────────────────────
+
+    #[test]
+    fn re_and_fwd_never_pile_up() {
+        assert_eq!(strip_prefixes("Re: Re: RE: Dinner"), "Dinner");
+        assert_eq!(strip_prefixes("Fwd: FW: Fw: AW: Dinner"), "Dinner");
+        assert_eq!(strip_prefixes("Re[2]: Dinner"), "Dinner");
+        assert_eq!(reply_subject("Dinner on Friday"), "Re: Dinner on Friday");
+        assert_eq!(
+            reply_subject("Re: Dinner on Friday"),
+            "Re: Dinner on Friday"
+        );
+        assert_eq!(reply_subject("Fwd: Dinner"), "Re: Dinner");
+        assert_eq!(forward_subject("Re: Dinner"), "Fwd: Dinner");
+        assert_eq!(forward_subject("Fwd: Dinner"), "Fwd: Dinner");
+        assert_eq!(reply_subject(""), "Re:");
+        assert_eq!(forward_subject("  "), "Fwd:");
+        assert_eq!(strip_prefixes("Reply to this"), "Reply to this");
+        assert_eq!(strip_prefixes("Resume"), "Resume");
+        assert_eq!(strip_prefixes("  Re :  Dinner "), "Dinner");
+        assert_eq!(strip_prefixes("Re: ბათუმიდან"), "ბათუმიდან");
+    }
+
+    fn me() -> Person {
+        p("Ana Beridze", "ana@example.org")
+    }
+    fn nino() -> Person {
+        p("Nino Abashidze", "nino@example.org")
+    }
+    fn dato() -> Person {
+        p("Dato Gelashvili", "dato@example.org")
+    }
+    fn the_list() -> Person {
+        p("The List", "list@example.org")
+    }
+    fn mine() -> Vec<String> {
+        vec!["ana@example.org".into(), "Ana.Beridze@gmail.com".into()]
+    }
+
+    /// The test's message: Thu 26 Nov 2026 14:20 (UTC here; the zone is the
+    /// caller's offset).
+    fn msg() -> Message {
+        Message {
+            account: "imap:ana@example.org".into(),
+            folder: "INBOX".into(),
+            id: "1".into(),
+            thread: "t".into(),
+            message_id: String::new(),
+            in_reply_to: String::new(),
+            references: vec![],
+            from: nino(),
+            to: vec![me(), dato()],
+            cc: vec![the_list(), p("Dato again", "DATO@example.org")],
+            bcc: vec![],
+            reply_to: vec![],
+            subject: "Dinner on Friday".into(),
+            date: 1_795_702_800_000,
+            unread: false,
+            starred: false,
+            text: "Are we still on?\n> an old quote\nSee you.\n\n".into(),
+            html: None,
+            remote: false,
+            trusted: false,
+            attachments: vec![],
+            unsubscribe: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_quote_dates_as_the_page_did() {
+        assert_eq!(
+            quote_date(1_795_702_800_000, 0),
+            "Thu, 26 Nov 2026 at 14:20"
+        );
+        // Tbilisi: four hours on, past midnight
+        assert_eq!(
+            quote_date(1_795_702_800_000 + 10 * 3_600_000, 4 * 3600),
+            "Fri, 27 Nov 2026 at 04:20"
+        );
+        // en-GB says "Sept"; hours and minutes always two digits
+        assert_eq!(
+            quote_date(1_788_426_300_000, 0),
+            "Thu, 3 Sept 2026 at 09:05"
+        );
+        assert_eq!(quote_date(0, 0), "Thu, 1 Jan 1970 at 00:00");
+    }
+
+    #[test]
+    fn a_reply_quotes_with_the_header_and_lines() {
+        let body = reply_body(&msg(), 0);
+        assert!(
+            body.starts_with("\n\nOn Thu, 26 Nov 2026 at 14:20, Nino Abashidze wrote:\n"),
+            "{body:?}"
+        );
+        assert!(body.ends_with("> Are we still on?\n>> an old quote\n> See you."));
+        assert_eq!(quote_lines("a\r\nb"), "> a\n> b");
+        assert_eq!(quote_lines(""), "> ");
+        let mut nobody = msg();
+        nobody.from = Person::default();
+        assert!(reply_body(&nobody, 0).contains(", they wrote:\n"));
+    }
+
+    #[test]
+    fn a_forward_carries_a_header_block() {
+        let body = forward_body(&msg(), 0);
+        assert!(body.starts_with("\n\n---------- Forwarded message ----------\n"));
+        assert!(body.contains("From: Nino Abashidze <nino@example.org>\n"));
+        assert!(body.contains("Date: Thu, 26 Nov 2026 at 14:20\n"));
+        assert!(body.contains("Subject: Dinner on Friday\n"));
+        assert!(body
+            .contains("To: Ana Beridze <ana@example.org>, Dato Gelashvili <dato@example.org>\n"));
+        assert!(body.contains("Cc: The List <list@example.org>, Dato again <DATO@example.org>\n"));
+        assert!(body.ends_with("\nAre we still on?\n> an old quote\nSee you.\n"));
+        let mut bare = msg();
+        bare.cc.clear();
+        assert!(
+            !forward_body(&bare, 0).contains("Cc:"),
+            "an empty line is left out"
+        );
+    }
+
+    #[test]
+    fn reply_goes_to_the_sender_or_reply_to_and_my_own_mail_to_its_to() {
+        assert_eq!(reply_recipients(&msg(), &mine()), (vec![nino()], vec![]));
+        let mut list = msg();
+        list.reply_to = vec![the_list()];
+        assert_eq!(reply_recipients(&list, &mine()), (vec![the_list()], vec![]));
+        let mut own = msg();
+        own.from = me();
+        own.to = vec![nino(), dato()];
+        assert_eq!(
+            reply_recipients(&own, &mine()),
+            (vec![nino(), dato()], vec![])
+        );
+    }
+
+    #[test]
+    fn reply_all_has_no_me_no_duplicates_and_cc_minus_to() {
+        let emails = |l: &[Person]| l.iter().map(|x| x.email.clone()).collect::<Vec<_>>();
+        let (to, cc) = reply_all_recipients(&msg(), &mine());
+        assert_eq!(emails(&to), ["nino@example.org", "dato@example.org"]);
+        assert_eq!(emails(&cc), ["list@example.org"]);
+        let mut list = msg();
+        list.reply_to = vec![the_list()];
+        let (to, cc) = reply_all_recipients(&list, &mine());
+        assert_eq!(emails(&to), ["list@example.org", "dato@example.org"]);
+        assert!(cc.is_empty());
+        // a note to myself still has someone to go to
+        let mut note = msg();
+        note.from = me();
+        note.to = vec![me()];
+        note.cc.clear();
+        let (to, _) = reply_all_recipients(&note, &mine());
+        assert_eq!(emails(&to), ["ana@example.org"]);
+        assert_eq!(
+            dedupe(&[nino(), p("N", "NINO@example.org"), me()], &mine()),
+            vec![nino()]
+        );
+    }
+
+    #[test]
+    fn the_signature_is_added_once_above_the_quote() {
+        assert_eq!(
+            with_signature("Hello", "Ana\nStudio"),
+            "Hello\n\n-- \nAna\nStudio"
+        );
+        assert_eq!(
+            with_signature("Hello\n\n-- \nAna\nStudio", "Ana\nStudio"),
+            "Hello\n\n-- \nAna\nStudio"
+        );
+        assert_eq!(with_signature("Hello", ""), "Hello");
+        let reply = with_signature("\n\nOn Thu, Nino wrote:\n> hi", "Ana");
+        assert_eq!(reply, "\n\n-- \nAna\n\nOn Thu, Nino wrote:\n> hi");
+        assert_eq!(with_signature(&reply, "Ana"), reply);
+        let fwd = with_signature(
+            "\n\n---------- Forwarded message ----------\nFrom: x\n\nbody\n",
+            "Ana",
+        );
+        assert!(fwd.starts_with("\n\n-- \nAna\n\n---------- Forwarded"));
+        // trailing space of a signature goes; the text's own trailing space too
+        assert_eq!(with_signature("Hi \n\n", "Ana\n"), "Hi\n\n-- \nAna");
+    }
+
+    #[test]
+    fn changing_the_account_swaps_the_signature() {
+        assert_eq!(
+            swap_signature("Hi\n\n-- \nWork", "Work", "Home"),
+            "Hi\n\n-- \nHome"
+        );
+        assert_eq!(swap_signature("Hi\n\n-- \nWork", "Work", ""), "Hi");
+        assert_eq!(swap_signature("Hi", "", "Home"), "Hi\n\n-- \nHome");
+        // an unknown old signature is left alone; the new one is added
+        assert_eq!(
+            swap_signature("Hi\n\n-- \nMine", "Other", "Home"),
+            "Hi\n\n-- \nMine\n\n-- \nHome"
+        );
+    }
+
+    #[test]
+    fn what_was_typed_is_the_text_without_signature_and_quote() {
+        let reply = format!("Yes!{}", reply_body(&msg(), 0));
+        assert_eq!(typed_part(&reply), "Yes!");
+        assert_eq!(typed_part(&reply_body(&msg(), 0)), "");
+        assert_eq!(
+            typed_part(&with_signature(&reply_body(&msg(), 0), "Ana")),
+            ""
+        );
+        assert_eq!(typed_part(&forward_body(&msg(), 0)), "");
+        assert_eq!(typed_part("  Hi\n\n-- \nAna"), "Hi");
+        assert!(!said_something(&forward_body(&msg(), 0)));
+        assert!(!said_something("\n\n-------- anything"));
+        assert!(said_something(&reply));
     }
 }

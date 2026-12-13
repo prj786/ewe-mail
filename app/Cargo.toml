@@ -45,6 +45,9 @@ icu_datetime = "2"
 icu_calendar = "2"
 icu_locale_core = "2"
 jiff = "1"
+# Drafts of 0.1.0 (compose): WebKit's localStorage is SQLite, read once from
+# a private copy. The engine's own (mail-core: the cache), so nothing new.
+rusqlite = { version = "0.43", features = ["bundled"] }
 
 [dev-dependencies]
 libewe = { git = "https://github.com/prj786/libewe", rev = "0fa4886d8cf258ae1b685c9a046bfd515d5e91ac", features = ["test-utils"] }

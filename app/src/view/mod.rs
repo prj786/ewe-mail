@@ -348,7 +348,8 @@ fn pane<'a>(app: &'a MailApp, core: &'a Core) -> Element<'a, Message> {
         .width(Length::Fill)
         .height(Length::Fill);
     col = col.push(container(main).width(Length::Fill).height(Length::Fill));
-    col.into()
+    // files dragged over a message being written (compose)
+    crate::compose::veil(app, col.into())
 }
 
 /// `.split`: the list and what is open — or, below 980 px, one of them.
@@ -379,6 +380,8 @@ fn split<'a>(app: &'a MailApp, core: &'a Core) -> Element<'a, Message> {
 /// The whole window.
 pub fn window<'a>(app: &'a MailApp, core: &'a Core) -> Element<'a, Message> {
     let body = ewe::widget::app_shell(rail::view(app), pane(app, core));
+    // "Discard this message?" over the window (compose)
+    let body = crate::compose::over(app, body);
     let shown = toaster(body, &app.toasts, Message::Toast);
     match app.launch.shot_size {
         // a shot of a narrower window: the root at that size in cage's output
