@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Launch {
     Compose {
@@ -19,6 +19,18 @@ pub enum Launch {
         folder: String,
         id: String,
     },
+}
+
+impl std::fmt::Debug for Launch {
+    // a mailto: link's addresses, subject and body stay out of `{:?}`
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Launch::Compose { to, cc, bcc, .. } => {
+                write!(f, "Compose({} + {} + {})", to.len(), cc.len(), bcc.len())
+            }
+            Launch::Open { folder, id, .. } => write!(f, "Open({folder}, {id})"),
+        }
+    }
 }
 
 /// The longest value a launch may carry: a mailto: link is someone else's

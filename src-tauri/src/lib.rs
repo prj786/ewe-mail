@@ -18,25 +18,18 @@
 //!   ewe-mail-app --version               one JSON line
 //!
 //! Every verb prints JSON and exits 0, like every ewe tool (rule 5).
-//! The contract is docs/PLAN.md. The engine (`sync.rs`) and what it leans
-//! on know nothing of Tauri; `commands.rs` is the thin layer between.
+//! The contract is docs/PLAN.md. The engine (`mail_core::sync`) and what it
+//! leans on know nothing of Tauri; `commands.rs` is the thin layer between.
 
-pub mod accounts;
-pub mod cache;
-pub mod clean;
+// The engine lives in crates/mail-core (docs/MAIL-LIBEWE.md): the same
+// modules, re-exported under the names this crate gave them.
+pub use mail_core::{
+    accounts, cache, clean, gmail, imap, mime, settings, smtp, sync, threads, tools, types,
+};
+use mail_core::{crash, launch};
+
 mod commands;
-mod crash;
-pub mod gmail;
-pub mod imap;
-mod launch;
-pub mod mime;
 mod pointer;
-pub mod settings;
-pub mod smtp;
-pub mod sync;
-pub mod threads;
-pub mod tools;
-pub mod types;
 
 use std::sync::Mutex;
 
@@ -81,44 +74,6 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-/// `--inbox [--limit N]`: the Mail plugin's look at every inbox (§6), one
-/// JSON line, exit 0 — whatever goes wrong is said in the JSON (rule 5).
-fn inbox_json(args: &[String]) -> serde_json::Value {
-    let limit = args
-        .iter()
-        .position(|a| a == "--limit")
-        .and_then(|i| args.get(i + 1))
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(10)
-        .clamp(1, 50);
-    let Ok(rt) = tokio::runtime::Runtime::new() else {
-        return serde_json::json!({"ok": false, "error": "internal", "message": "No runtime."});
-    };
-    let out = rt.block_on(async {
-        let mail = match sync::Mail::open() {
-            Ok(m) => m,
-            Err(e) => match cache::Cache::in_memory() {
-                Ok(c) => {
-                    eprintln!("ewe-mail-app: {e}; looking without a cache file");
-                    sync::Mail::new(c)
-                }
-                Err(e) => {
-                    return serde_json::json!({"ok": false, "error": "cache", "message": e})
-                }
-            },
-        };
-        let out = tokio::time::timeout(std::time::Duration::from_secs(50), mail.inbox_look(limit))
-            .await
-            .unwrap_or_else(|_| {
-                serde_json::json!({"ok": false, "error": "timeout", "message": "The mail servers took too long to answer."})
-            });
-        out
-    });
-    // whatever the look left running ends with it, without waiting on it
-    rt.shutdown_timeout(std::time::Duration::from_secs(1));
-    out
-}
-
 pub fn run() {
     // a panic aborts (release profile): say why in the journal first
     crash::log_panics();
@@ -132,7 +87,7 @@ pub fn run() {
         return;
     }
     if args.iter().any(|a| a == "--inbox") {
-        println!("{}", inbox_json(&args));
+        println!("{}", tools::inbox_json(&args));
         return;
     }
     let first = launch::parse(&args);
@@ -193,8 +148,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             take_launch,
-            tools::de_prefs,
-            tools::theme_tokens,
+            commands::de_prefs,
+            commands::theme_tokens,
             commands::accounts,
             commands::refresh_accounts,
             commands::folders,

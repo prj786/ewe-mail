@@ -10,6 +10,18 @@ use tauri::State;
 use crate::sync::Mail;
 use crate::types::Draft;
 
+/// The DE's live look (`mail_core::tools::de_prefs`).
+#[tauri::command]
+pub async fn de_prefs() -> Result<Value, String> {
+    crate::tools::de_prefs().await
+}
+
+/// The generated tokens for the active look (`mail_core::tools::theme_tokens`).
+#[tauri::command]
+pub async fn theme_tokens() -> Result<Value, String> {
+    crate::tools::theme_tokens().await
+}
+
 #[tauri::command]
 pub async fn accounts(mail: State<'_, Mail>) -> Result<Value, String> {
     Ok(mail.accounts().await)

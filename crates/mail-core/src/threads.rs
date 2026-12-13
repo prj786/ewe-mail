@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 /// What the list fetch knows about one message.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Meta {
     pub uid: u32,
     pub message_id: String,
@@ -18,6 +18,16 @@ pub struct Meta {
     pub subject: String,
     /// ms since the epoch
     pub date: i64,
+}
+
+impl std::fmt::Debug for Meta {
+    // what the mail says (people, subject, text) stays out of `{:?}`
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Meta")
+            .field("uid", &self.uid)
+            .field("date", &self.date)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

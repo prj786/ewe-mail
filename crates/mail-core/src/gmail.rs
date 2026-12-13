@@ -48,7 +48,7 @@ pub struct Label {
     pub total: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct MsgMeta {
     pub id: String,
     pub labels: Vec<String>,
@@ -57,6 +57,17 @@ pub struct MsgMeta {
     pub from: Person,
     pub to: Vec<Person>,
     pub subject: String,
+}
+
+impl std::fmt::Debug for MsgMeta {
+    // what the mail says (people, subject, text) stays out of `{:?}`
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MsgMeta")
+            .field("id", &self.id)
+            .field("labels", &self.labels)
+            .field("date", &self.date)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

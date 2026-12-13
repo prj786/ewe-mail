@@ -18,6 +18,9 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+# the engine: accounts, IMAP/SMTP, Gmail, MIME, the cleaner, the cache
+# (crates/mail-core, docs/MAIL-LIBEWE.md)
+mail-core = { path = "../crates/mail-core" }
 tauri = { version = "2", features = [] }
 tauri-plugin-single-instance = "2"
 # Open and Save through the portal, so ewe's file picker draws them (ewe
@@ -28,21 +31,6 @@ gtk = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
-futures-util = "0.3"
-base64 = "0.22"
-
-# The mail crates — docs/PLAN.md §4.1. One TLS stack (rustls with aws-lc-rs,
-# Mozilla's roots) for IMAP, SMTP and Gmail's REST.
-async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
-tokio-rustls = "0.26"
-rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12", "logging"] }
-webpki-roots = "1"
-lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "hostname", "pool", "tokio1", "tokio1-rustls", "aws-lc-rs", "webpki-roots"] }
-mail-parser = "1"
-ammonia = "4"
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "query", "http2"] }
-rusqlite = { version = "0.43", features = ["bundled"] }
-rand = "0.10"
 
 [profile.release]
 codegen-units = 1

@@ -116,8 +116,7 @@ pub fn cache_dir() -> PathBuf {
 
 /// The DE's live look (the whole user-theme.json): the front end keys its
 /// theme refresh on it, so a scheme or accent picked in ewe Settings reaches
-/// an open window.
-#[tauri::command]
+/// an open window. (The Tauri build's `de_prefs` command.)
 pub async fn de_prefs() -> Result<Value, String> {
     let p = home().join(".config/quickshell/user-theme.json");
     let Ok(text) = std::fs::read_to_string(&p) else {
@@ -128,8 +127,8 @@ pub async fn de_prefs() -> Result<Value, String> {
 
 /// The generated tokens for the active look, straight from `ewe-theme show`
 /// — the generator is reused, never reimplemented, so the derivation exists
-/// in one place.
-#[tauri::command]
+/// in one place. (The Tauri build's `theme_tokens` command; the libewe app
+/// follows `theme-tokens.json` itself.)
 pub async fn theme_tokens() -> Result<Value, String> {
     let Some(path) = ewe_tool("ewe-theme") else {
         return Err("ewe-theme is not installed".into());
@@ -175,4 +174,42 @@ pub fn status_json() -> Value {
         })
         .unwrap_or_default();
     json!({ "ok": true, "accounts": accounts })
+}
+
+/// `--inbox [--limit N]`: the Mail plugin's look at every inbox (§6), one
+/// JSON line, exit 0 — whatever goes wrong is said in the JSON (rule 5).
+pub fn inbox_json(args: &[String]) -> serde_json::Value {
+    let limit = args
+        .iter()
+        .position(|a| a == "--limit")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(10)
+        .clamp(1, 50);
+    let Ok(rt) = tokio::runtime::Runtime::new() else {
+        return serde_json::json!({"ok": false, "error": "internal", "message": "No runtime."});
+    };
+    let out = rt.block_on(async {
+        let mail = match crate::sync::Mail::open() {
+            Ok(m) => m,
+            Err(e) => match crate::cache::Cache::in_memory() {
+                Ok(c) => {
+                    eprintln!("ewe-mail-app: {e}; looking without a cache file");
+                    crate::sync::Mail::new(c)
+                }
+                Err(e) => {
+                    return serde_json::json!({"ok": false, "error": "cache", "message": e})
+                }
+            },
+        };
+        let out = tokio::time::timeout(std::time::Duration::from_secs(50), mail.inbox_look(limit))
+            .await
+            .unwrap_or_else(|_| {
+                serde_json::json!({"ok": false, "error": "timeout", "message": "The mail servers took too long to answer."})
+            });
+        out
+    });
+    // whatever the look left running ends with it, without waiting on it
+    rt.shutdown_timeout(std::time::Duration::from_secs(1));
+    out
 }

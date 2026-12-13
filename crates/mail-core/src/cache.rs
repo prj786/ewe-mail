@@ -15,7 +15,7 @@ pub const KEEP_MESSAGES: i64 = 500;
 
 /// What the list fetch keeps about one IMAP message (the threads module
 /// groups these; the rows are derived from them).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct MetaRow {
     pub account: String,
     pub folder: String,
@@ -30,6 +30,20 @@ pub struct MetaRow {
     pub starred: bool,
     pub has_attachment: bool,
     pub snippet: String,
+}
+
+impl std::fmt::Debug for MetaRow {
+    // what the mail says (people, subject, text) stays out of `{:?}`
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MetaRow")
+            .field("folder", &self.folder)
+            .field("uid", &self.uid)
+            .field("date", &self.date)
+            .field("unread", &self.unread)
+            .field("starred", &self.starred)
+            .field("has_attachment", &self.has_attachment)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Where a folder's sync stands.

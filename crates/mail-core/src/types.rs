@@ -1,9 +1,13 @@
 //! The shapes the window sees (docs/PLAN.md §3.1), as Rust structs. They
 //! serialise to exactly those JSON objects; the field names are the contract.
+//!
+//! What a message says — its people, subject, text, HTML, file names — never
+//! shows in `{:?}` (a log line, a panic, a UI toolkit's message trace): the
+//! `Debug` of these types prints sizes and flags only.
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Person {
     pub name: String,
     pub email: String,
@@ -61,7 +65,7 @@ pub fn role_rank(role: &str) -> usize {
         .unwrap_or(ROLE_ORDER.len())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Row {
     pub key: String,
     pub account: String,
@@ -78,7 +82,7 @@ pub struct Row {
     pub ids: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentInfo {
     pub index: usize,
     pub name: String,
@@ -87,7 +91,7 @@ pub struct AttachmentInfo {
     pub inline: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
     pub account: String,
     pub folder: String,
@@ -122,7 +126,7 @@ pub struct ReplyRef {
     pub id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
     pub account: String,
     #[serde(default)]
@@ -141,6 +145,65 @@ pub struct Draft {
     pub forward: bool,
     #[serde(default)]
     pub attachments: Vec<String>,
+}
+
+// ── Debug: flags and sizes, never what the mail says ───────────────────
+
+impl std::fmt::Debug for Person {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Person(..)")
+    }
+}
+
+impl std::fmt::Debug for Row {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Row")
+            .field("folder", &self.folder)
+            .field("count", &self.count)
+            .field("unread", &self.unread)
+            .field("starred", &self.starred)
+            .field("attachments", &self.attachments)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for AttachmentInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AttachmentInfo")
+            .field("index", &self.index)
+            .field("size", &self.size)
+            .field("inline", &self.inline)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for Message {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Message")
+            .field("folder", &self.folder)
+            .field("id", &self.id)
+            .field("unread", &self.unread)
+            .field("starred", &self.starred)
+            .field("text_len", &self.text.len())
+            .field("html", &self.html.as_ref().map(String::len))
+            .field("remote", &self.remote)
+            .field("attachments", &self.attachments.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for Draft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Draft")
+            .field("to", &self.to.len())
+            .field("cc", &self.cc.len())
+            .field("bcc", &self.bcc.len())
+            .field("text_len", &self.text.len())
+            .field("reply", &self.reply.is_some())
+            .field("forward", &self.forward)
+            .field("attachments", &self.attachments.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// A folder is named by the window either by its id or by a role.
@@ -206,5 +269,51 @@ mod tests {
         assert!(role_rank("trash") < role_rank("important"));
         assert_eq!(role_rank(""), ROLE_ORDER.len());
         assert!(is_role("archive") && !is_role("INBOX"));
+    }
+}
+
+#[cfg(test)]
+mod debug_tests {
+    use super::*;
+
+    #[test]
+    fn debug_shows_no_people_subject_or_text() {
+        let p = Person::new("Nino Abashidze", "nino@example.org");
+        let m = Message {
+            account: "imap:me@example.org".into(),
+            folder: "INBOX".into(),
+            id: "7".into(),
+            thread: "<root@x>".into(),
+            message_id: "<m@x>".into(),
+            in_reply_to: String::new(),
+            references: vec![],
+            from: p.clone(),
+            to: vec![p.clone()],
+            cc: vec![],
+            bcc: vec![],
+            reply_to: vec![],
+            subject: "Dinner on Friday".into(),
+            date: 1,
+            unread: true,
+            starred: false,
+            text: "the table by the window".into(),
+            html: Some("<p>secret words</p>".into()),
+            remote: true,
+            trusted: false,
+            attachments: vec![AttachmentInfo {
+                index: 0,
+                name: "invoice-48213.pdf".into(),
+                mime: "application/pdf".into(),
+                size: 9,
+                inline: false,
+            }],
+            unsubscribe: "https://example.org/u?ana".into(),
+        };
+        let all = format!("{m:?} {p:?} {:?}", m.attachments);
+        for secret in [
+            "Nino", "nino@", "Dinner", "table", "secret", "invoice", "u?ana",
+        ] {
+            assert!(!all.contains(secret), "{secret} leaked: {all}");
+        }
     }
 }

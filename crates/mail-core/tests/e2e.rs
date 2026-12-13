@@ -8,8 +8,8 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
-use ewe_mail_app_lib::sync::{Event, Mail};
-use ewe_mail_app_lib::types::{Draft, Person, ReplyRef, Row};
+use mail_core::sync::{Event, Mail};
+use mail_core::types::{Draft, Person, ReplyRef, Row};
 use serde_json::{json, Value};
 use tokio::sync::broadcast::Receiver;
 

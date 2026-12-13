@@ -4,7 +4,7 @@
 # ewe-mail / ewe-auth / ewe-conf on a temp EWE_REPO, everything in a sandbox
 # (HOME and the XDG dirs in a temp dir, a fake keyring, EWE_MAIL_INSECURE=1).
 # Never the owner's mail, ewe.conf, keyring or Google account. The checks
-# themselves are src-tauri/tests/e2e.rs, driven through the plain engine —
+# themselves are crates/mail-core/tests/e2e.rs, driven through the plain engine —
 # no window.
 #
 #   tests/mail.sh            run it
@@ -51,7 +51,7 @@ export EWE_MAIL_POLL_SECS=1 EWE_MAIL_E2E=1
 
 fail=0
 echo "stand-ins: imap $IMAP (control $IMAPCTL), smtp $SMTP, gmail $GMAIL"
-(cd src-tauri && cargo test --test e2e -- --nocapture --test-threads=1) 2>&1 | tee "$work/test.log" || fail=1
+cargo test -p mail-core --test e2e -- --nocapture --test-threads=1 2>&1 | tee "$work/test.log" || fail=1
 
 # `--inbox`, the Mail plugin's source, through the real binary when one is
 # built (CI runs no release build): every account, rows, a count, one line

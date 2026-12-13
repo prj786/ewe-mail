@@ -12,16 +12,25 @@ use crate::clean;
 use crate::types::{AttachmentInfo, Message, Person};
 
 /// One attachment, with its bytes (kept out of `Message`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Attachment {
     pub info: AttachmentInfo,
     pub cid: String,
     pub data: Vec<u8>,
 }
 
+impl std::fmt::Debug for Attachment {
+    // what the mail says (people, subject, text) stays out of `{:?}`
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Attachment")
+            .field("info", &self.info)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Everything a parse yields. `html` is the raw HTML — `to_message` cleans
 /// it; the raw form is what a snippet or a forward needs.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct Parsed {
     pub message_id: String,
     pub in_reply_to: String,
@@ -37,6 +46,15 @@ pub struct Parsed {
     pub html: Option<String>,
     pub attachments: Vec<Attachment>,
     pub unsubscribe: String,
+}
+
+impl std::fmt::Debug for Parsed {
+    // what the mail says (people, subject, text) stays out of `{:?}`
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Parsed")
+            .field("date", &self.date)
+            .finish_non_exhaustive()
+    }
 }
 
 fn people(list: Option<mail_parser::AddressList<'_>>) -> Vec<Person> {
@@ -332,7 +350,7 @@ pub fn reply_headers(
 }
 
 /// What goes out.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct Outgoing {
     pub from: Person,
     pub to: Vec<Person>,
@@ -344,6 +362,13 @@ pub struct Outgoing {
     pub references: Vec<String>,
     /// (file name, mime, bytes)
     pub attachments: Vec<(String, String, Vec<u8>)>,
+}
+
+impl std::fmt::Debug for Outgoing {
+    // what the mail says (people, subject, text) stays out of `{:?}`
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Outgoing").finish_non_exhaustive()
+    }
 }
 
 fn mailbox(p: &Person) -> Result<lettre::message::Mailbox, String> {
