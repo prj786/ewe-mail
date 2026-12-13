@@ -394,6 +394,8 @@ pub fn window<'a>(app: &'a MailApp, core: &'a Core) -> Element<'a, Message> {
     let body = ewe::widget::app_shell(rail::view(app), pane(app, core));
     // "Discard this message?" over the window (compose)
     let body = crate::compose::over(app, body);
+    // "Open this link?" for a link whose text names another host
+    let body = reader::link_over(app, body);
     let shown = toaster(body, &app.toasts, Message::Toast);
     match app.launch.shot_size {
         // a shot of a narrower window: the root at that size in cage's output

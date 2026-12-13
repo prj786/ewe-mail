@@ -59,6 +59,10 @@ impl std::fmt::Debug for Tile {
 #[derive(Clone, PartialEq)]
 pub struct LinkBox {
     pub href: String,
+    /// What the link shows (its text, whitespace folded, at most 200
+    /// characters): a text that is itself an address is held to the href's
+    /// host before it opens ([`super::deceptive`]).
+    pub text: String,
     pub x: f32,
     pub y: f32,
     pub w: f32,
@@ -73,10 +77,14 @@ impl std::fmt::Debug for LinkBox {
 
 /// The link under a point (CSS px from the document's top left).
 pub fn link_at(links: &[LinkBox], x: f32, y: f32) -> Option<&str> {
+    link_box_at(links, x, y).map(|l| l.href.as_str())
+}
+
+/// The link box under a point.
+pub fn link_box_at(links: &[LinkBox], x: f32, y: f32) -> Option<&LinkBox> {
     links
         .iter()
         .find(|l| x >= l.x && x < l.x + l.w && y >= l.y && y < l.y + l.h)
-        .map(|l| l.href.as_str())
 }
 
 /// The largest cleaned body laid out (bytes; `data:` pictures included):
@@ -482,6 +490,14 @@ fn collect_links(doc: &BaseDocument) -> Vec<LinkBox> {
         else {
             continue;
         };
+        let text: String = node
+            .text_content()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(200)
+            .collect();
         let mut rects = doc.node_client_rects(id);
         // a block link around a picture: its own box may be empty, its child's is not
         if rects.iter().all(|r| r.width <= 0.0 || r.height <= 0.0) {
@@ -494,6 +510,7 @@ fn collect_links(doc: &BaseDocument) -> Vec<LinkBox> {
             if finite && r.width > 0.0 && r.height > 0.0 {
                 out.push(LinkBox {
                     href: href.clone(),
+                    text: text.clone(),
                     x: r.x as f32,
                     y: r.y as f32,
                     w: r.width as f32,

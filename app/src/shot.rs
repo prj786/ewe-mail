@@ -40,6 +40,51 @@ pub enum Step {
     /// Select in the newest message from the start of one text to the end
     /// of another (their first matches).
     SelectText(String, String),
+    /// The pointer on the body's first link, or that link pressed as if its
+    /// text named another host (review finding 5).
+    Link(LinkShot),
+    /// The newest message's body is too big to lay out (a scene can't send
+    /// 25 000 elements through the demo cheaply: the state is set).
+    TooBig,
+}
+
+/// What a link scene does to the body's first link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkShot {
+    /// Its address at the reader's bottom left.
+    Hover,
+    /// "Open this link?" — as if its text said `paypal.com`.
+    Ask,
+}
+
+/// Do `k` to the first link of body `id` (once it is on screen).
+pub fn link(app: &mut MailApp, id: &str, k: LinkShot) {
+    let Some(b) = app.bodies.get_mut(id) else {
+        return;
+    };
+    let Some(l) = b.links.iter().min_by(|a, b| a.y.total_cmp(&b.y)).cloned() else {
+        return;
+    };
+    match k {
+        LinkShot::Hover => {
+            b.hover = Some(l.href.clone());
+            b.hover_text = Some(l.text.clone());
+        }
+        LinkShot::Ask => {
+            let goes = url::Url::parse(&l.href)
+                .ok()
+                .and_then(|u| {
+                    u.host_str()
+                        .map(|h| h.trim_start_matches("www.").to_string())
+                })
+                .unwrap_or_default();
+            app.link_ask = Some(crate::app::LinkAsk {
+                href: l.href,
+                said: "paypal.com".into(),
+                goes,
+            });
+        }
+    }
 }
 
 /// The scene's name without its `-w<W>` size.
@@ -153,6 +198,14 @@ pub fn step(scene: &str) -> Option<Step> {
             "t-long",
             Some(Step::SelectText("Yes — thyme".into(), "takes over.".into())),
         ),
+        // the review's finding 5 (new: 0.1.0 showed no address, asked nothing)
+        "link-hover" => open("t-wool", Some(Step::Link(LinkShot::Hover))),
+        "link-ask" => open("t-wool", Some(Step::Link(LinkShot::Ask))),
+        // a body too big to lay out: its text and a note
+        "html-too-big" => Some(Step::Open(
+            key(W, "Newsletters", "w-heavy"),
+            Some(Box::new(Step::TooBig)),
+        )),
         // measuring: a heavy newsletter (not in the reference set)
         "heavy" => Some(Step::Open(key(W, "Newsletters", "w-heavy"), None)),
         "heavy-pictures" => Some(Step::Open(
@@ -259,6 +312,24 @@ pub fn run(app: &mut MailApp, core: &Core, step: Step) -> Task<Message> {
             Task::done(Message::Find(crate::find::Msg::Open)),
             Task::done(Message::Find(crate::find::Msg::Query(q.into()))),
         ]),
+        Step::Link(k) => {
+            app.shot_link = Some(k);
+            Task::none()
+        }
+        Step::TooBig => {
+            if let Some(id) = app
+                .open
+                .as_ref()
+                .and_then(|o| o.messages.last())
+                .map(|m| m.id.clone())
+            {
+                app.bodies
+                    .entry(id)
+                    .or_default()
+                    .fail(crate::body::Why::TooBig);
+            }
+            Task::none()
+        }
         Step::SelectText(from, to) => {
             let Some(id) = app
                 .open

@@ -161,3 +161,66 @@ fn a_body_with_no_web_picture_shows_no_bar_and_asks_nothing() {
     assert!(!a.asks_for_pictures(newest(&a)));
     assert!(demo.pictures_asked().is_empty());
 }
+
+/// Review finding 5: the real address shows while the pointer is on a
+/// link, and a link whose text is another address asks before it opens.
+#[test]
+fn a_link_that_says_one_host_and_goes_to_another_asks_first() {
+    let _one = serial();
+    let core = core();
+    let mut run = Runner::new();
+    let raw = r#"<p><a href="https://evil.example/login">paypal.com</a></p><p><a href="https://shop.example/sale">Shop the sale</a></p>"#;
+    let (mut a, _demo) = open_with(raw, &mut run, &core);
+    let mut links = a.bodies["990"].links.clone();
+    assert_eq!(links.len(), 2);
+    links.sort_by(|x, y| x.y.total_cmp(&y.y));
+    let at = |l: &ewe_mail::body::engine::LinkBox| {
+        ewe::iced::Point::new(l.x + l.w / 2.0, l.y + l.h / 2.0)
+    };
+    let body = |m| Message::Body("990".into(), m);
+    use ewe_mail::app::BodyMsg;
+
+    // the pointer on the deceptive link: its real address is up
+    run.send(&mut a, &core, body(BodyMsg::Moved(at(&links[0]))));
+    assert_eq!(
+        a.bodies["990"].hover.as_deref(),
+        Some("https://evil.example/login")
+    );
+    run.send(&mut a, &core, body(BodyMsg::Press));
+    let ask = a.link_ask.clone().expect("asked");
+    assert_eq!(
+        (ask.said.as_str(), ask.goes.as_str()),
+        ("paypal.com", "evil.example")
+    );
+    run.settle(&mut a, &core, Duration::from_millis(100));
+    assert!(
+        !run.log.iter().any(|m| matches!(m, Message::Link(_))),
+        "nothing opened before the answer"
+    );
+    // Cancel (Esc) opens nothing; asked again and opened, it goes
+    run.send(&mut a, &core, Message::Key(ewe_mail::app::Key::Back));
+    assert!(a.link_ask.is_none());
+    assert!(
+        a.open.is_some(),
+        "Esc closed the question, not the conversation"
+    );
+    run.send(&mut a, &core, body(BodyMsg::Press));
+    run.send(&mut a, &core, Message::LinkAnswer(true));
+    run.settle(&mut a, &core, Duration::from_millis(100));
+    assert!(run.log.iter().any(
+        |m| matches!(m, Message::Link(ewe_mail::app::Quiet(h)) if h == "https://evil.example/login")
+    ));
+
+    // a link of words opens at once
+    run.log.clear();
+    run.send(&mut a, &core, body(BodyMsg::Moved(at(&links[1]))));
+    run.send(&mut a, &core, body(BodyMsg::Press));
+    assert!(a.link_ask.is_none());
+    run.settle(&mut a, &core, Duration::from_millis(100));
+    assert!(run.log.iter().any(
+        |m| matches!(m, Message::Link(ewe_mail::app::Quiet(h)) if h == "https://shop.example/sale")
+    ));
+    // the pointer off the links: no address shown
+    run.send(&mut a, &core, body(BodyMsg::Left));
+    assert!(a.bodies["990"].hover.is_none());
+}

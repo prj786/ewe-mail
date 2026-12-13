@@ -144,6 +144,24 @@ impl Mark {
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct Quiet(pub String);
 
+/// A link that says one host and goes to another (the question's words and
+/// where it would open).
+#[derive(Clone, PartialEq)]
+pub struct LinkAsk {
+    pub href: String,
+    /// The host the link's text names.
+    pub said: String,
+    /// The host it opens.
+    pub goes: String,
+}
+
+impl std::fmt::Debug for LinkAsk {
+    // the mail's addresses: lengths only
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "LinkAsk({})", self.href.chars().count())
+    }
+}
+
 impl std::fmt::Debug for Quiet {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Quiet({})", self.0.chars().count())
@@ -216,6 +234,8 @@ pub enum Message {
     Trust(String),
     Trusted(Result<(), String>),
     Link(Quiet),
+    /// "Open this link?" answered: open it (true) or not.
+    LinkAnswer(bool),
     AttachmentOpen(String, usize),
     AttachmentSave(String, usize),
     SavePath(String, usize, Quiet, Option<std::path::PathBuf>),
@@ -278,6 +298,9 @@ pub struct MailApp {
     pub compose: compose::State,
     /// The find bar and the conversation's selection.
     pub find: find::State,
+    /// A link whose text names another host, waiting for "Open this
+    /// link?".
+    pub link_ask: Option<LinkAsk>,
     pub toasts: Toasts<Message>,
     // the window
     pub window: Size,
@@ -297,6 +320,9 @@ pub struct MailApp {
     pub pending_shot: Option<shot::Step>,
     /// A shot of a row under the pointer (`row-hover`): its actions shown.
     pub shot_hover: Option<String>,
+    /// A shot of a body's link (`link-hover`, `link-ask`): done to the first
+    /// link once the body is on screen.
+    pub shot_link: Option<shot::LinkShot>,
 }
 
 impl std::fmt::Debug for MailApp {
@@ -377,6 +403,7 @@ impl MailApp {
             settings_page: crate::settings::State::default(),
             compose: compose::State::default(),
             find: find::State::default(),
+            link_ask: None,
             toasts: Toasts::new().with_limit(1),
             window,
             scale: 1.0,
@@ -391,6 +418,7 @@ impl MailApp {
             events_key: 0,
             pending_shot: None,
             shot_hover: None,
+            shot_link: None,
         }
     }
 
@@ -1201,6 +1229,9 @@ impl MailApp {
                 let mut tasks = vec![self.more_tiles(&id)];
                 if took == body::Took::Shown {
                     tasks.push(find::body_shown(self, &id));
+                    if let Some(k) = self.shot_link.take() {
+                        shot::link(self, &id, k);
+                    }
                 }
                 body::evict(&mut self.bodies, body::TILE_BUDGET);
                 if took != body::Took::Done {
@@ -1260,13 +1291,25 @@ impl MailApp {
             BodyMsg::Left => {
                 if let Some(b) = self.bodies.get_mut(&id) {
                     b.hover = None;
+                    b.hover_text = None;
                 }
                 Task::none()
             }
-            BodyMsg::Press => match self.bodies.get(&id).and_then(|b| b.hover.clone()) {
-                Some(href) => Task::done(Message::Link(href.into())),
-                None => Task::none(),
-            },
+            BodyMsg::Press => {
+                let Some(b) = self.bodies.get(&id) else {
+                    return Task::none();
+                };
+                let Some(href) = b.hover.clone() else {
+                    return Task::none();
+                };
+                // a link whose text is another address: ask first
+                let said = b.hover_text.as_deref().unwrap_or("");
+                if let Some((said, goes)) = body::deceptive(said, &href) {
+                    self.link_ask = Some(LinkAsk { href, said, goes });
+                    return Task::none();
+                }
+                Task::done(Message::Link(href.into()))
+            }
         }
     }
 
@@ -1397,7 +1440,9 @@ impl MailApp {
                 None => Task::none(),
             },
             Key::Back => {
-                if self.menu.is_some() {
+                if self.link_ask.is_some() {
+                    self.link_ask = None;
+                } else if self.menu.is_some() {
                     self.menu = None;
                 } else if self.find.shown(self) {
                     return find::update(self, find::Msg::Close);
@@ -1669,6 +1714,10 @@ impl MailApp {
                 Task::none()
             }
             Message::Link(href) => self.link(href.0),
+            Message::LinkAnswer(open) => match self.link_ask.take() {
+                Some(a) if open => Task::done(Message::Link(a.href.into())),
+                _ => Task::none(),
+            },
             Message::AttachmentOpen(id, index) => {
                 let Some(o) = &self.open else {
                     return Task::none();
