@@ -1,0 +1,184 @@
+//! `--shot=<scene>`: a scene of `scripts/scenes.md` on the demo back end —
+//! the same data and the same steps the reference shooter used on the page
+//! (`scripts/mock-shots.sh`), so the two shots can be put side by side.
+//! `<scene>-w<W>` is the same scene in a narrower window (the script passes
+//! `--shot-width=<W>`).
+
+use ewe::app::Core;
+use ewe::iced::Task;
+
+use crate::app::{MailApp, Mark, MenuOpen, Message};
+use crate::compose;
+use crate::demo::{G, Params, W};
+
+/// What a scene does once the list is there.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    Select(Option<String>, String),
+    Query(String),
+    /// Open a conversation, then (once it is open) the next step.
+    Open(String, Option<Box<Step>>),
+    Expand(String),
+    Details(String),
+    Menu(MenuOpen),
+    Show(String),
+    Archive(String),
+    ScrollEnd,
+    Hover(String),
+    Compose,
+    Reply(String, compose::Mode),
+    Settings,
+    Mark(String, Mark),
+}
+
+/// The scene's name without its `-w<W>` size.
+pub fn base(scene: &str) -> &str {
+    if let Some((b, w)) = scene.rsplit_once("-w")
+        && !w.is_empty()
+        && w.chars().all(|c| c.is_ascii_digit())
+    {
+        return b;
+    }
+    scene
+}
+
+fn key(account: &str, folder: &str, thread: &str) -> String {
+    format!("{account}|{folder}|{thread}")
+}
+
+fn gmail(thread: &str) -> String {
+    key(G, "INBOX", thread)
+}
+
+/// The mock's switches for a scene (scenes.md's "mock" column).
+pub fn params(scene: &str) -> Params {
+    let mut p = Params::default();
+    match base(scene) {
+        "starting" => p.slow = Some("accounts".into()),
+        "failed" => p.accounts_fail = Some("The mail tools didn’t answer.".into()),
+        "empty" => p.scene = "empty".into(),
+        "empty-nosync" => {
+            p.scene = "empty".into();
+            p.no_sync = true;
+        }
+        "one" => p.scene = "one".into(),
+        "scope" => p.scene = "scope".into(),
+        "offline" | "thread-error" => p.scene = "offline".into(),
+        "auth" => p.work_state = Some(("auth".into(), String::new())),
+        "error-account" => {
+            p.work_state = Some((
+                "error".into(),
+                "imap.lomidze.studio isn’t answering.".into(),
+            ))
+        }
+        "list-loading" => p.slow = Some("conversations".into()),
+        "folders-loading" => p.slow = Some("folders".into()),
+        "inbox-empty" => p.no_rows = true,
+        "thread-loading" => p.slow = Some("thread".into()),
+        _ => {}
+    }
+    p
+}
+
+/// The scene's steps (none: the start as it is).
+pub fn step(scene: &str) -> Option<Step> {
+    let open = |t: &str, then: Option<Step>| Some(Step::Open(gmail(t), then.map(Box::new)));
+    match base(scene) {
+        "folder" => Some(Step::Select(Some(W.into()), "INBOX".into())),
+        "folder-labels" => Some(Step::Select(Some(G.into()), "Label_12".into())),
+        "folder-empty" => Some(Step::Select(Some(G.into()), "DRAFT".into())),
+        "search" => Some(Step::Query("dinner".into())),
+        "search-none" => Some(Step::Query("zzzz".into())),
+        "more" => Some(Step::ScrollEnd),
+        "row-hover" => Some(Step::Hover(key(W, "INBOX", "w-invoice"))),
+        "thread" | "thread-loading" => open("t-dinner", None),
+        "thread-expanded" => open("t-dinner", Some(Step::Expand("101".into()))),
+        "thread-details" => open("t-dinner", Some(Step::Details("103".into()))),
+        "thread-menu" => open("t-dinner", Some(Step::Menu(MenuOpen::Thread))),
+        "message-menu" => open(
+            "t-dinner",
+            Some(Step::Menu(MenuOpen::Message("103".into()))),
+        ),
+        "html" | "thread-error" => open("t-wool", None),
+        "html-pictures" => open("t-wool", Some(Step::Show("104".into()))),
+        "html-receipt" => open("t-order", None),
+        "html-flight" => open("t-flight", None),
+        "plain-long" => open("t-long", None),
+        "attachments" => open("t-lake", None),
+        "georgian" => open("t-mariam", None),
+        "link-plain" => open("t-gh", None),
+        "toast-archived" => Some(Step::Archive(gmail("t-dinner"))),
+        "compose" => Some(Step::Compose),
+        "reply" => open(
+            "t-dinner",
+            Some(Step::Reply("103".into(), compose::Mode::Reply)),
+        ),
+        "replyall" => open(
+            "t-dinner",
+            Some(Step::Reply("103".into(), compose::Mode::ReplyAll)),
+        ),
+        "forward" => open(
+            "t-dinner",
+            Some(Step::Reply("103".into(), compose::Mode::Forward)),
+        ),
+        "settings" => Some(Step::Settings),
+        // measuring: a heavy newsletter (not in the reference set)
+        "heavy" => Some(Step::Open(key(W, "Newsletters", "w-heavy"), None)),
+        "heavy-pictures" => Some(Step::Open(
+            key(W, "Newsletters", "w-heavy"),
+            Some(Box::new(Step::Show("177".into()))),
+        )),
+        _ => None,
+    }
+}
+
+/// Take a step.
+pub fn run(app: &mut MailApp, core: &Core, step: Step) -> Task<Message> {
+    let _ = core;
+    match step {
+        Step::Select(a, f) => app.select(a, f),
+        Step::Query(q) => {
+            app.query = q;
+            app.load_rows(false)
+        }
+        Step::Open(key, then) => {
+            app.pending_shot = then.map(|b| *b);
+            app.open_row(&key)
+        }
+        Step::Expand(id) => Task::done(Message::Expand(id)),
+        Step::Details(id) => Task::done(Message::Details(id)),
+        Step::Menu(m) => Task::done(Message::Menu(Some(m))),
+        Step::Show(id) => Task::done(Message::Show(id)),
+        Step::Archive(key) => Task::done(Message::Move(key, "archive".into(), String::new())),
+        Step::ScrollEnd => {
+            let last = app.rows.len();
+            ewe::widget::virtual_list::scroll_to(crate::view::list::LIST, last)
+        }
+        Step::Hover(key) => {
+            app.shot_hover = Some(key);
+            Task::none()
+        }
+        Step::Compose => Task::done(Message::Compose(compose::Msg::New)),
+        Step::Reply(id, mode) => Task::done(Message::Compose(compose::Msg::Reply(id, mode))),
+        Step::Settings => Task::done(Message::ToggleSettings),
+        Step::Mark(key, m) => Task::done(Message::MarkRow(key, m)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn narrow_scenes_are_their_base_scene() {
+        assert_eq!(base("thread-w900"), "thread");
+        assert_eq!(base("html-w700"), "html");
+        assert_eq!(base("row-hover"), "row-hover");
+        assert_eq!(base("thread-w"), "thread-w");
+        assert_eq!(params("thread-error-w560").scene, "offline");
+        assert!(matches!(
+            step("thread-details"),
+            Some(Step::Open(_, Some(_)))
+        ));
+    }
+}

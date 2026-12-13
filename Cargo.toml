@@ -1,0 +1,49 @@
+# ewe Mail: the back end (crates/mail-core) and the libewe app (app/, the
+# binary `ewe-mail-next` until the switch) — docs/MAIL-LIBEWE.md. The Tauri
+# build (src-tauri) stays outside this workspace with its own lock and target,
+# so the Tauri CLI, the PKGBUILD and CI are unchanged until the switch; it
+# builds on mail-core by path.
+[workspace]
+resolver = "2"
+members = ["crates/mail-core", "app"]
+exclude = ["src-tauri"]
+
+# iced's software renderer with libewe's fixes (the clip mask filled once per
+# clip, a shadow clipped to the damage, damage regions merged): libewe carries
+# the patched crate in third_party/iced_tiny_skia, and every app on libewe
+# patches it the same way until iced ships the fixes. The rev is the one
+# app/Cargo.toml pins for libewe (Files, Sync, Komble and Settings do the
+# same); without it toasts and menus darken frame by frame.
+[patch.crates-io]
+iced_tiny_skia = { git = "https://github.com/prj786/libewe", rev = "0fa4886d8cf258ae1b685c9a046bfd515d5e91ac" }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
+panic = "abort"
+
+# The software renderers' pixel pipelines are the hot loops: iced's
+# (tiny-skia; ewe Files measured a scrolling list at 21 ms a frame at
+# opt-level "s" and 9 ms at 3) and the mail body's (vello_cpu, Blitz's
+# painter: docs/SPIKE-HTML.md on the spike branch).
+[profile.release.package.tiny-skia]
+opt-level = 3
+[profile.release.package.tiny-skia-path]
+opt-level = 3
+[profile.release.package.iced_tiny_skia]
+opt-level = 3
+[profile.release.package.vello_cpu]
+opt-level = 3
+
+# Optimised but quick to link: shots, tests and feel while developing (never
+# for a start-up or memory number — measure those with --release). The same
+# profile as the HTML spike's, so its build (target/ was seeded from it: Stylo
+# is ~11 minutes cold) is reused.
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+panic = "unwind"

@@ -1,0 +1,51 @@
+[package]
+name = "ewe-mail-next"
+version = "0.1.0-beta"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/prj786/ewe-mail"
+# Blitz 0.3.0-beta.7 needs 1.96 (docs/SPIKE-HTML.md on the spike branch)
+rust-version = "1.96"
+description = "ewe Mail on libewe"
+publish = false
+
+[lib]
+name = "ewe_mail"
+path = "src/lib.rs"
+
+# The binary = App::ID = the Wayland app id and the single-instance bus name
+# (org.ewe.ewe_mail_next). `ewe-mail-next` until the switch (docs/MAIL-LIBEWE.md),
+# so it never takes the installed ewe Mail's name or class.
+[[bin]]
+name = "ewe-mail-next"
+path = "src/main.rs"
+
+[dependencies]
+libewe = { git = "https://github.com/prj786/libewe", rev = "0fa4886d8cf258ae1b685c9a046bfd515d5e91ac" }
+mail-core = { path = "../crates/mail-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "time", "rt", "rt-multi-thread", "macros"] }
+# The HTML body (decision 2026-12-13): Blitz without its shell — Stylo styles,
+# Taffy lays out, Parley shapes, painted on the CPU by vello_cpu into tiles a
+# libewe view scrolls. No network of its own: every request goes through the
+# app's gate (body/gate.rs). Pinned exactly: a beta that moves fast. `floats`
+# is off upstream by default; mail needs it.
+blitz-dom = { version = "=0.3.0-beta.7", default-features = false, features = ["svg", "woff", "system-fonts", "floats"] }
+blitz-html = "=0.3.0-beta.7"
+blitz-paint = { version = "=0.3.0-beta.7", default-features = false, features = ["svg"] }
+blitz-traits = "=0.3.0-beta.7"
+anyrender = "0.16"
+anyrender_vello_cpu = "0.20"
+data-url = "0.3"
+url = "2"
+# Dates as the page's Intl wrote them (the list's times, a message's date),
+# from the same CLDR data; the local zone (jiff). As ewe Settings does.
+icu_datetime = "2"
+icu_calendar = "2"
+icu_locale_core = "2"
+jiff = "1"
+
+[dev-dependencies]
+libewe = { git = "https://github.com/prj786/libewe", rev = "0fa4886d8cf258ae1b685c9a046bfd515d5e91ac", features = ["test-utils"] }
+iced_runtime = "0.14"
