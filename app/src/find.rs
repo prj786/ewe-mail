@@ -315,7 +315,7 @@ fn all(app: &MailApp) -> Vec<(String, Found<'_>)> {
         if !app.is_expanded(m, i, n) {
             continue;
         }
-        let found = if m.html.is_some() {
+        let found = if app.shows_html(m) {
             match app.bodies.get(&m.id).and_then(|b| b.found.as_ref()) {
                 Some((seq, hits)) if *seq == f.seq => Found::Html(hits),
                 _ => Found::Waiting,
@@ -488,6 +488,15 @@ pub fn body_shown(app: &mut MailApp, id: &str) -> Task<Message> {
     ask_one(app, id, &q, seq)
 }
 
+/// A body is shown as its text from now on: its HTML selection goes, and
+/// the find counts it as text.
+pub fn body_failed(app: &mut MailApp, id: &str) -> Task<Message> {
+    if app.find.sel == Some(Sel::Html(id.to_string())) {
+        app.find.sel = None;
+    }
+    reveal_if_ready(app)
+}
+
 /// Scroll to the current match when every body has answered.
 fn reveal_if_ready(app: &mut MailApp) -> Task<Message> {
     if !app.find.reveal_pending {
@@ -604,6 +613,11 @@ pub fn answer(
             b.stage = body::Stage::Idle;
             app.paint_bodies()
         }
+        Answer::Failed => {
+            // the painter failed on it: its text from now on
+            b.fail(body::Why::Broke);
+            body_failed(app, id)
+        }
         Answer::Text(_) => Task::none(),
     }
 }
@@ -613,7 +627,7 @@ fn plain_text<'a>(app: &'a MailApp, id: &str) -> Option<&'a str> {
         .as_ref()?
         .messages
         .iter()
-        .find(|m| m.id == id && m.html.is_none())
+        .find(|m| m.id == id && !app.shows_html(m))
         .map(|m| m.text.as_str())
 }
 
@@ -667,7 +681,7 @@ pub fn update(app: &mut MailApp, msg: Msg) -> Task<Message> {
             else {
                 return Task::none();
             };
-            if m.html.is_none() {
+            if !app.shows_html(m) {
                 let a = matches(&m.text, &from.0).get(i).map(|r| r.start);
                 let b = matches(&m.text, &to.0).get(j).map(|r| r.end);
                 let (Some(anchor), Some(focus)) = (a, b) else {

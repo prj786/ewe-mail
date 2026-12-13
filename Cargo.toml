@@ -22,7 +22,9 @@ codegen-units = 1
 lto = true
 opt-level = "s"
 strip = true
-panic = "abort"
+# unwind, not abort: the painter catches a panic in Blitz (a beta) and shows
+# that body as its text instead of losing the window (body/worker.rs)
+panic = "unwind"
 
 # The software renderers' pixel pipelines are the hot loops: iced's
 # (tiny-skia; ewe Files measured a scrolling list at 21 ms a frame at

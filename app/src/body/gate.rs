@@ -4,7 +4,10 @@
 //! what the gate does not answer does not exist.
 //!
 //! - `data:` is answered (inline pictures, `data:` fonts — 0.1.0's
-//!   `img-src data:` / `font-src data:`);
+//!   `img-src data:` / `font-src data:`) when it is a font, or a picture of
+//!   a format the painter draws whose header says at most
+//!   [`mail_core::pictures::MAX_PIXELS`], within the document's
+//!   [`DOC_PIXELS`] (a 470 KB PNG can decode to half a gigabyte);
 //! - a web picture is answered only from what the fetcher brought
 //!   ([`Pictures`], filled only once the person allowed pictures); any other
 //!   picture gets a transparent pixel and is written down as *wanted* (the
@@ -16,6 +19,7 @@
 
 use std::collections::HashSet;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
 use mail_core::pictures::Pictures;
@@ -54,20 +58,55 @@ impl std::fmt::Debug for Log {
     }
 }
 
+/// The pixels all the pictures of one document may decode to together (two
+/// of the largest picture allowed): beyond it a picture stays blank.
+pub const DOC_PIXELS: u64 = 2 * mail_core::pictures::MAX_PIXELS;
+
 /// The gate of one paint.
 pub struct Gate {
     pictures: Pictures,
     fonts: HashSet<String>,
     log: Mutex<Log>,
+    /// Pixels decoded so far.
+    spent: AtomicU64,
 }
 
 impl Gate {
     pub fn new(pictures: Pictures, fonts: HashSet<String>) -> Gate {
         Gate {
             pictures,
-            fonts,
+            // compared as Blitz asks (a parsed URL: `HTTP://` is `http://`)
+            fonts: fonts
+                .into_iter()
+                .map(|f| url::Url::parse(&f).map_or(f, |u| u.to_string()))
+                .collect(),
             log: Mutex::new(Log::default()),
+            spent: AtomicU64::new(0),
         }
+    }
+
+    /// The pixels the pictures answered so far decode to.
+    pub fn pixels(&self) -> u64 {
+        self.spent.load(Ordering::Relaxed)
+    }
+
+    /// May these bytes go to the painter: a font, or a picture it can size
+    /// first that fits within the picture's and the document's limits.
+    fn affordable(&self, bytes: &[u8]) -> bool {
+        use mail_core::pictures::{Kind, pixels, shown_safely, sniff};
+        if sniff(bytes).0 == Kind::Font {
+            return true;
+        }
+        if !shown_safely(bytes) {
+            return false;
+        }
+        let px = pixels(bytes);
+        let before = self.spent.fetch_add(px, Ordering::Relaxed);
+        if before + px > DOC_PIXELS {
+            self.spent.fetch_sub(px, Ordering::Relaxed);
+            return false;
+        }
+        true
     }
 
     pub fn log(&self) -> Log {
@@ -89,10 +128,19 @@ impl Gate {
                 let decoded = data_url::DataUrl::process(s)
                     .ok()
                     .and_then(|d| d.decode_to_vec().ok());
-                if decoded.is_none() {
-                    self.note(|l| l.refused.push("data:…".into()));
+                match decoded {
+                    Some((body, _)) if self.affordable(&body) => Some(Bytes::from(body)),
+                    Some(_) => {
+                        // too big, or a format we cannot size first: its box
+                        // stays, blank
+                        self.note(|l| l.refused.push("data:…".into()));
+                        Some(Bytes::from_static(BLANK_PNG))
+                    }
+                    None => {
+                        self.note(|l| l.refused.push("data:…".into()));
+                        None
+                    }
                 }
-                decoded.map(|(body, _)| Bytes::from(body))
             }
             "http" | "https" => {
                 let css = accept
@@ -102,9 +150,13 @@ impl Gate {
                     return None;
                 }
                 match self.pictures.get(s) {
-                    Some(b) => {
+                    Some(b) if self.affordable(b) => {
                         self.note(|l| l.answered.push(s.to_string()));
                         Some(Bytes::from(b.as_ref().clone()))
+                    }
+                    Some(_) => {
+                        self.note(|l| l.refused.push(s.to_string()));
+                        Some(Bytes::from_static(BLANK_PNG))
                     }
                     None => {
                         self.note(|l| {
@@ -144,14 +196,28 @@ mod tests {
         url::Url::parse(s).unwrap()
     }
 
+    /// A PNG header declaring `w`×`h` (all the gate reads).
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let mut b = BLANK_PNG[..16].to_vec();
+        b.extend_from_slice(&w.to_be_bytes());
+        b.extend_from_slice(&h.to_be_bytes());
+        b.extend_from_slice(&BLANK_PNG[24..]);
+        b
+    }
+
+    fn data(bytes: &[u8]) -> url::Url {
+        let b64: String = bytes.iter().map(|b| format!("%{b:02X}")).collect();
+        u(&format!("data:image/png,{b64}"))
+    }
+
     #[test]
     fn the_gate_refuses_everything_but_data_and_allowed_pictures() {
         let mut got = Pictures::default();
         got.0.insert(
             "https://img.example/banner.png".into(),
-            Arc::new(vec![1, 2, 3]),
+            Arc::new(BLANK_PNG.to_vec()),
         );
-        let fonts: HashSet<String> = ["https://fonts.example/lato.woff2".to_string()].into();
+        let fonts: HashSet<String> = ["HTTPS://Fonts.Example/lato.woff2".to_string()].into();
         let g = Gate::new(got, fonts);
 
         // an allowed, fetched picture: its bytes
@@ -159,7 +225,7 @@ mod tests {
             g.answer(&u("https://img.example/banner.png"), None)
                 .unwrap()
                 .as_ref(),
-            &[1, 2, 3]
+            BLANK_PNG
         );
         // a picture not fetched (pictures off, or the tracker): a blank, never the web
         assert_eq!(
@@ -168,7 +234,7 @@ mod tests {
                 .as_ref(),
             BLANK_PNG
         );
-        // stylesheets, @import and web fonts: refused
+        // stylesheets, @import and web fonts (compared as parsed URLs): refused
         assert!(
             g.answer(
                 &u("https://fonts.googleapis.com/css2?family=Lato"),
@@ -190,19 +256,49 @@ mod tests {
         ] {
             assert!(g.answer(&u(s), None).is_none(), "{s} was answered");
         }
-        // data: is answered
+        // a data: picture is answered; data: that is not a picture or a font
+        // is a blank
+        assert_eq!(
+            g.answer(&data(BLANK_PNG), None).unwrap().as_ref(),
+            BLANK_PNG
+        );
         assert_eq!(
             g.answer(&u("data:text/plain,hi"), None).unwrap().as_ref(),
-            b"hi"
+            BLANK_PNG
         );
 
         let log = g.log();
         assert_eq!(log.answered, vec!["https://img.example/banner.png"]);
         assert_eq!(log.wanted, vec!["https://track.shop.example/open.gif?u=1"]);
-        assert_eq!(log.refused.len(), 7);
+        assert_eq!(log.refused.len(), 8);
         assert!(
             !format!("{log:?}").contains("track"),
             "the log's Debug shows no URL"
+        );
+    }
+
+    #[test]
+    fn a_picture_that_would_decode_too_big_stays_blank() {
+        let g = Gate::new(Pictures::default(), HashSet::new());
+        // a 470 KB PNG can declare 11 000 × 11 000
+        let bomb = png(11_000, 11_000);
+        assert_eq!(g.answer(&data(&bomb), None).unwrap().as_ref(), BLANK_PNG);
+        // two of the largest allowed fit one document; the third does not
+        let big = png(4096, 4096);
+        assert_eq!(g.answer(&data(&big), None).unwrap().as_ref(), &big[..]);
+        assert_eq!(g.answer(&data(&big), None).unwrap().as_ref(), &big[..]);
+        assert_eq!(g.answer(&data(&big), None).unwrap().as_ref(), BLANK_PNG);
+        assert_eq!(g.pixels(), DOC_PIXELS);
+        // a fetched picture is held to the same rules
+        let mut got = Pictures::default();
+        got.0
+            .insert("https://img.example/bomb.png".into(), Arc::new(bomb));
+        let g = Gate::new(got, HashSet::new());
+        assert_eq!(
+            g.answer(&u("https://img.example/bomb.png"), None)
+                .unwrap()
+                .as_ref(),
+            BLANK_PNG
         );
     }
 }

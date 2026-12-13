@@ -471,7 +471,18 @@ impl MailApp {
     /// so for sure once the body is laid out (every web picture and CSS
     /// background it wanted, trackers and fonts left out).
     pub fn asks_for_pictures(&self, m: &Mail) -> bool {
-        m.remote || self.bodies.get(&m.id).is_some_and(|b| !b.wanted.is_empty())
+        self.shows_html(m)
+            && (m.remote
+                || self
+                    .bodies
+                    .get(&m.id)
+                    .is_some_and(|b| b.asked || !b.wanted.is_empty()))
+    }
+
+    /// Is this message shown as its HTML (not as its text: plain mail, or a
+    /// body too big to lay out or one the painter failed on)?
+    pub fn shows_html(&self, m: &Mail) -> bool {
+        m.html.is_some() && !self.bodies.get(&m.id).is_some_and(|b| b.failed.is_some())
     }
 
     /// Is this message shown in full (the newest and the unread ones are).
@@ -1181,6 +1192,8 @@ impl MailApp {
                 match took {
                     body::Took::Stale | body::Took::Laid => return Task::none(),
                     body::Took::Gone => return self.paint_bodies(),
+                    // shown as its text now: the find counts it as such
+                    body::Took::Failed => return find::body_failed(self, &id),
                     body::Took::Shown => crate::trace::mark("body-first"),
                     body::Took::Tiles => {}
                     body::Took::Done => crate::trace::mark("body-done"),

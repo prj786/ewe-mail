@@ -79,10 +79,26 @@ pub fn link_at(links: &[LinkBox], x: f32, y: f32) -> Option<&str> {
         .map(|l| l.href.as_str())
 }
 
+/// The largest cleaned body laid out (bytes; `data:` pictures included):
+/// beyond it the window shows the message's text.
+pub const MAX_BODY_BYTES: usize = 32 << 20;
+
+/// Why a body is shown as its text instead of as designed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// More than [`super::prepare::MAX_ELEMENTS`] elements, or more than
+    /// [`MAX_BODY_BYTES`]: never laid out.
+    TooBig,
+    /// The painter failed on it (a panic in Blitz, caught): not tried again
+    /// while the window lives.
+    Broke,
+}
+
 /// What a paint sends, in order: the layout, the first screen's tiles, then
 /// what the gate did. Later tiles come one request at a time
 /// ([`super::worker::tiles`]); `Gone` answers a request for a document the
-/// painter no longer keeps (lay it out again).
+/// painter no longer keeps (lay it out again); `Failed`: this body is not
+/// laid out (show its text).
 #[derive(Clone)]
 pub enum Piece {
     Laid {
@@ -101,8 +117,12 @@ pub enum Piece {
         log: Log,
         ms: f64,
         truncated: bool,
+        /// The gate saw the document ask the web for something (a picture
+        /// to fetch, or a font or stylesheet it refused): the bar shows.
+        asked: bool,
     },
     Gone,
+    Failed(Why),
 }
 
 impl std::fmt::Debug for Piece {
@@ -125,6 +145,7 @@ impl std::fmt::Debug for Piece {
                 log,
                 ms,
                 truncated,
+                ..
             } => {
                 write!(
                     f,
@@ -133,6 +154,7 @@ impl std::fmt::Debug for Piece {
                 )
             }
             Piece::Gone => write!(f, "Gone"),
+            Piece::Failed(w) => write!(f, "Failed({w:?})"),
         }
     }
 }
@@ -192,10 +214,17 @@ pub struct Live {
 
 impl Live {
     /// Parse, answer the requests (the [`Gate`]), resolve and lay out `job`;
-    /// the layout's piece goes with it.
-    pub fn lay_out(job: &Job) -> (Live, Piece) {
+    /// the layout's piece goes with it. A body too big to lay out safely is
+    /// not parsed at all: `(None, Piece::Failed(Why::TooBig))`.
+    pub fn lay_out(job: &Job) -> (Option<Live>, Piece) {
         let t0 = Instant::now();
+        if job.body.len() > MAX_BODY_BYTES {
+            return (None, Piece::Failed(Why::TooBig));
+        }
         let prepared = super::prepare::prepare(&job.body, &job.paper, job.show);
+        if prepared.elements > super::prepare::MAX_ELEMENTS {
+            return (None, Piece::Failed(Why::TooBig));
+        }
         let gate = Arc::new(Gate::new(job.pictures.clone(), prepared.fonts.clone()));
         let scale = job.scale.max(0.5);
         let pw = (job.css_width * scale).round().max(1.0) as u32;
@@ -217,9 +246,13 @@ impl Live {
         base.resolve_at_time_origin();
         base.handle_messages();
         base.resolve_at_frame_time();
-        let css_height = base.root_element().final_layout().size.height.max(1.0);
-        let links = collect_links(base);
         let tile_css = job.tile_css.max(1.0);
+        // `height: calc(1px / 0)` lays out as infinity: never past the
+        // tiles a body may have
+        let most = MAX_TILES as f32 * tile_css;
+        let h = base.root_element().final_layout().size.height;
+        let css_height = if h.is_nan() { 1.0 } else { h.clamp(1.0, most) };
+        let links = collect_links(base);
         let tiles = ((css_height / tile_css).ceil() as usize).clamp(1, MAX_TILES);
         let live = Live {
             doc,
@@ -238,7 +271,15 @@ impl Live {
             links,
             ms: t0.elapsed().as_secs_f64() * 1000.0,
         };
-        (live, piece)
+        (Some(live), piece)
+    }
+
+    /// About what this document holds in memory (bytes): its decoded
+    /// pictures twice (Blitz's copy and the painter's), its elements, its
+    /// text. The painter keeps documents within a budget of these.
+    pub fn weight(&self) -> usize {
+        let pictures = self.gate.pixels().saturating_mul(8) as usize;
+        pictures + self.prepared.elements * 2048 + self.prepared.html.len() * 4
     }
 
     /// The document (for hit tests, selection, find), scrolled to its top:
@@ -292,24 +333,110 @@ impl Live {
         self.renderer = None;
     }
 
-    /// What the gate did and what to fetch once pictures are allowed.
+    /// What the gate did and what to fetch once pictures are allowed: the
+    /// document's own pictures — its `<img>`s (prepare's list, less those
+    /// whose laid-out box is 3 × 3 px or less) and the CSS backgrounds of its
+    /// elements larger than that — never what else the gate saw asked for
+    /// (a font behind a CSS escape is a request, not a picture).
     pub fn done(&self, ms: f64) -> Piece {
         let log = self.gate.log();
         let p = &self.prepared;
-        let mut fetch = p.pictures.clone();
-        for w in &log.wanted {
-            if !fetch.contains(w) && !p.trackers.contains(w) && !p.fonts.contains(w) {
-                fetch.push(w.clone());
+        let laid = laid_pictures(&self.doc, p.pictures.len());
+        let mut fetch: Vec<String> = p
+            .pictures
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !laid.tiny.contains(i))
+            .map(|(_, u)| u.clone())
+            .collect();
+        for u in laid.backgrounds {
+            if !fetch.contains(&u) {
+                fetch.push(u);
             }
         }
-        fetch.retain(|u| mail_core::pictures::fetchable(u) && !p.trackers.contains(u));
+        fetch.retain(|u| {
+            mail_core::pictures::fetchable(u) && !p.trackers.contains(u) && !p.fonts.contains(u)
+        });
+        let asked = !fetch.is_empty()
+            || !log.wanted.is_empty()
+            || log.refused.iter().any(|r| r.starts_with("http"));
         Piece::Done {
             fetch,
             log,
             ms,
             truncated: (self.tiles as f32) * self.tile_css < self.css_height,
+            asked,
         }
     }
+}
+
+/// What the laid-out document says about its pictures.
+struct Laid {
+    /// Indices into prepare's list whose `<img>` is 3 × 3 px or less by its
+    /// computed style.
+    tiny: Vec<usize>,
+    /// Web URLs of CSS backgrounds (and masks) on elements shown and larger
+    /// than that.
+    backgrounds: Vec<String>,
+}
+
+/// Walk the laid-out document: the boxes of the listed `<img>`s (a picture
+/// prepare hid, having no size of its own, is not judged by its hidden box)
+/// and the backgrounds Stylo resolved, with their elements' boxes.
+fn laid_pictures(doc: &BaseDocument, listed: usize) -> Laid {
+    let mut out = Laid {
+        tiny: Vec::new(),
+        backgrounds: Vec::new(),
+    };
+    let mut stack = vec![doc.root_node().id];
+    while let Some(id) = stack.pop() {
+        let Some(node) = doc.get_node(id) else {
+            continue;
+        };
+        stack.extend(node.children.iter().copied());
+        let Some(el) = node.element_data() else {
+            continue;
+        };
+        // judged by the computed width and height (a stylesheet's
+        // `width:1px`), never by a box that came out small for another
+        // reason (a percentage in a shrinking cell, a picture prepare hid)
+        let small = node.primary_styles().is_some() && {
+            let style = node.layout_style();
+            let size = taffy::CoreStyle::size(&style);
+            taffy::CoreStyle::box_generation_mode(&style) == taffy::BoxGenerationMode::None
+                || super::prepare::tiny(size.width.into_option(), size.height.into_option())
+        };
+        if &*el.name.local == "img" {
+            let attr = |n: &str| {
+                el.attrs()
+                    .iter()
+                    .find(|a| &*a.name.local == n)
+                    .map(|a| a.value.to_string())
+            };
+            if let Some(i) = attr(super::prepare::PIC_ATTR).and_then(|v| v.parse::<usize>().ok())
+                && i < listed
+                && attr("hidden").is_none()
+                && small
+            {
+                out.tiny.push(i);
+            }
+        }
+        for img in el
+            .background_images
+            .iter()
+            .chain(el.mask_images.iter())
+            .flatten()
+        {
+            let u = img.url.as_str();
+            if !small
+                && matches!(img.url.scheme(), "http" | "https")
+                && !out.backgrounds.iter().any(|b| b == u)
+            {
+                out.backgrounds.push(u.to_string());
+            }
+        }
+    }
+    out
 }
 
 /// Lay out `job` and paint all of it, sending the pieces as they are ready
@@ -317,10 +444,11 @@ impl Live {
 /// `send` answers false when nobody wants the rest: the paint stops there.
 pub fn paint(job: &Job, mut send: impl FnMut(Piece) -> bool) {
     let t0 = Instant::now();
-    let (mut live, laid) = Live::lay_out(job);
+    let (live, laid) = Live::lay_out(job);
     if !send(laid) {
         return;
     }
+    let Some(mut live) = live else { return };
     for i in 0..live.tiles {
         let Some(t) = live.tile(i) else { break };
         if !send(Piece::Tiles(vec![t])) {
@@ -362,7 +490,8 @@ fn collect_links(doc: &BaseDocument) -> Vec<LinkBox> {
             }
         }
         for r in rects {
-            if r.width > 0.0 && r.height > 0.0 {
+            let finite = [r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite());
+            if finite && r.width > 0.0 && r.height > 0.0 {
                 out.push(LinkBox {
                     href: href.clone(),
                     x: r.x as f32,

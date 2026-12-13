@@ -39,6 +39,7 @@ use ewe::iced::Point;
 use ewe::iced::widget::image::Handle;
 use mail_core::pictures::Pictures;
 
+pub use engine::Why;
 use engine::{LinkBox, Piece, Tile};
 use text::Rect;
 use worker::Cancel;
@@ -140,6 +141,11 @@ pub struct Body {
     /// asked-for backgrounds; trackers and fonts never): what is fetched once
     /// pictures are allowed.
     pub wanted: Vec<String>,
+    /// The gate saw this body ask the web for anything (the bar).
+    pub asked: bool,
+    /// Not laid out, shown as its text: too big, or the painter failed on
+    /// it. Never painted again while the window lives.
+    pub failed: Option<Why>,
     pub truncated: bool,
     cancel: Cancel,
     /// Milliseconds the last paint took to its layout and to its first screen.
@@ -204,12 +210,17 @@ pub enum Took {
     Done,
     /// The painter no longer keeps this paint: lay it out again.
     Gone,
+    /// Shown as its text from now on ([`Body::failed`]).
+    Failed,
 }
 
 impl Body {
     /// Is a paint needed for `want` (nothing yet, another width, scale or
     /// pictures)?
     pub fn needs(&self, want: &Want) -> bool {
+        if self.failed.is_some() {
+            return false;
+        }
         self.stage == Stage::Idle
             || (self.width - want.width).abs() > 0.5
             || (self.scale - want.scale).abs() > f32::EPSILON
@@ -372,14 +383,17 @@ impl Body {
                 log,
                 ms,
                 truncated,
+                asked,
             } => {
                 let _ = log;
                 self.stage = Stage::Ready;
                 self.total_ms = ms;
                 self.truncated = truncated;
                 self.wanted = fetch;
+                self.asked = asked;
                 Took::Done
             }
+            Piece::Failed(why) => self.fail(why),
             Piece::Gone => {
                 self.stage = Stage::Idle;
                 self.fresh = None;
@@ -389,6 +403,21 @@ impl Body {
                 Took::Gone
             }
         }
+    }
+
+    /// Show this body as its text from now on: its tiles, selection and
+    /// matches go.
+    pub fn fail(&mut self, why: Why) -> Took {
+        self.cancel.set();
+        self.failed = Some(why);
+        self.stage = Stage::Ready;
+        self.fresh = None;
+        self.tiles.clear();
+        self.links.clear();
+        self.hover = None;
+        self.selection.clear();
+        self.found = None;
+        Took::Failed
     }
 
     /// The pointer moved over the paper (CSS px from its top left).

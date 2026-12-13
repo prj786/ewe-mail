@@ -1,0 +1,274 @@
+//! The phase-3 review's crash and resource findings, as regression tests
+//! (the review probe's inputs): bodies built to run the painter's stack
+//! out, to overflow Parley, to decode to gigabytes, to lay out forever or
+//! to infinity — none may take the window down, and each is either painted
+//! within bounds or shown as its text.
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use common::*;
+use ewe::iced::futures::StreamExt;
+use ewe_mail::Message;
+use ewe_mail::body::engine::{Job, MAX_TILES, Piece, Why};
+use ewe_mail::body::prepare::Paper;
+use ewe_mail::body::worker::{self, Cancel};
+use ewe_mail::body::{Stage, TILE_CSS};
+use ewe_mail::demo::Params;
+
+/// One test at a time: the painter is the process's.
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn job(body: String, show: bool) -> Job {
+    Job {
+        body,
+        paper: Paper {
+            paper: "#ffffff".into(),
+            ink: "#111111".into(),
+            pad: 16.0,
+        },
+        show,
+        css_width: 640.0,
+        scale: 1.0,
+        pictures: Default::default(),
+        tile_css: TILE_CSS,
+        first: vec![0],
+    }
+}
+
+/// Paint on the real painter thread; every piece until the paint ends.
+fn paint(body: String) -> Vec<Piece> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let s = worker::paint(
+            job(body, false),
+            worker::next_generation(),
+            Cancel::default(),
+        );
+        tokio::time::timeout(Duration::from_secs(120), s.collect::<Vec<_>>())
+            .await
+            .expect("the painter answered")
+    })
+}
+
+fn ended(p: &[Piece]) -> &Piece {
+    p.last().expect("a piece")
+}
+
+/// A body's text as clean() gives it, like the engine's.
+fn cleaned(raw: &str) -> String {
+    mail_core::clean::clean(raw, &Default::default()).html
+}
+
+#[test]
+fn ten_thousand_levels_of_nesting_lay_out() {
+    let _one = serial();
+    let n = 10_000;
+    for (what, open, close) in [
+        ("div", "<div>", "</div>"),
+        ("table", "<table><tr><td>", "</td></tr></table>"),
+        (
+            "inline-block",
+            "<span style=\"display:inline-block\">",
+            "</span>",
+        ),
+    ] {
+        let raw = format!("{}x{}", open.repeat(n), close.repeat(n));
+        let t = Instant::now();
+        let pieces = paint(cleaned(&raw));
+        assert!(
+            matches!(
+                ended(&pieces),
+                Piece::Done { .. } | Piece::Failed(Why::TooBig)
+            ),
+            "{what}: {:?}",
+            ended(&pieces)
+        );
+        eprintln!("{what} ×{n}: {:?} in {:?}", ended(&pieces), t.elapsed());
+    }
+    // the painter is still there
+    assert!(matches!(
+        ended(&paint("<p>after</p>".into())),
+        Piece::Done { .. }
+    ));
+}
+
+#[test]
+fn seventy_thousand_styled_runs_are_shown_as_text() {
+    let _one = serial();
+    let raw = "<span>a </span>".repeat(70_000);
+    assert!(matches!(
+        ended(&paint(cleaned(&raw))),
+        Piece::Failed(Why::TooBig)
+    ));
+    // under the limit, one paragraph of many runs lays out (Parley's style
+    // table holds 65 536)
+    let raw = format!("<p>{}</p>", "<span>a </span>".repeat(24_000));
+    assert!(matches!(ended(&paint(cleaned(&raw))), Piece::Done { .. }));
+    // as do a 600 × 600 table refused before layout, and many words
+    let cells: String = (0..600)
+        .map(|_| format!("<tr>{}</tr>", "<td>x</td>".repeat(600)))
+        .collect();
+    let t = Instant::now();
+    assert!(matches!(
+        ended(&paint(cleaned(&format!("<table>{cells}</table>")))),
+        Piece::Failed(Why::TooBig)
+    ));
+    assert!(t.elapsed() < Duration::from_secs(30), "{:?}", t.elapsed());
+}
+
+#[test]
+fn a_panic_in_the_painter_is_caught_and_the_painter_starts_again() {
+    let _one = serial();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    rt.block_on(worker::panic_once());
+    // a fresh painter answers the next paint
+    assert!(matches!(
+        ended(&paint("<p>after a panic</p>".into())),
+        Piece::Done { .. }
+    ));
+    rt.block_on(worker::panic_once());
+    rt.block_on(worker::panic_once());
+    assert!(matches!(
+        ended(&paint("<p>and again</p>".into())),
+        Piece::Done { .. }
+    ));
+}
+
+#[test]
+fn a_picture_that_would_decode_to_gigabytes_stays_blank() {
+    let _one = serial();
+    // the header of a PNG of 11 000 × 11 000 (a 470 KB file says this)
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    png.extend_from_slice(&11_000u32.to_be_bytes());
+    png.extend_from_slice(&11_000u32.to_be_bytes());
+    png.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    // four different pictures (one URL is asked for once)
+    let imgs: String = (0..4u8)
+        .map(|i| {
+            let mut b = png.clone();
+            b.push(i);
+            let data: String = b.iter().map(|b| format!("%{b:02X}")).collect();
+            format!("<img src=\"data:image/png,{data}\" width=\"100\" height=\"100\" alt=\"{i}\">")
+        })
+        .collect();
+    let t = Instant::now();
+    let pieces = paint(cleaned(&imgs));
+    let Piece::Done { log, .. } = ended(&pieces) else {
+        panic!("{:?}", ended(&pieces));
+    };
+    assert_eq!(log.refused.len(), 4, "every bomb refused before decoding");
+    assert!(t.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn an_infinite_height_is_held_to_the_tiles_a_body_may_have() {
+    let _one = serial();
+    let pieces = paint(cleaned("<div style=\"height:calc(1px / 0)\">x</div>"));
+    let laid = pieces
+        .iter()
+        .find_map(|p| match p {
+            Piece::Laid { css_height, .. } => Some(*css_height),
+            _ => None,
+        })
+        .expect("laid out");
+    assert!(
+        laid.is_finite() && laid >= 1.0 && laid <= MAX_TILES as f32 * TILE_CSS,
+        "{laid}"
+    );
+    // the probe's whole body: Taffy's own checks may trip on it (they do in
+    // a debug build) — caught: its text is shown, the painter lives on
+    let pieces = paint(cleaned(
+        "<div style=\"width:-1e38px;height:calc(1px / 0);margin:1e38px\">x</div><div style=\"transform:scale(1e30)\">y</div>",
+    ));
+    assert!(
+        matches!(
+            ended(&pieces),
+            Piece::Done { .. } | Piece::Failed(Why::Broke)
+        ),
+        "{:?}",
+        ended(&pieces)
+    );
+    assert!(matches!(
+        ended(&paint("<p>after</p>".into())),
+        Piece::Done { .. }
+    ));
+}
+
+#[test]
+fn fonts_and_tracker_boxes_are_never_on_the_fetch_list() {
+    let _one = serial();
+    let u = "http://img.example";
+    let raw = format!(
+        "<style>@font-face{{font-family:F;src:url(HTTP://img.example/F.woff2)}}@font-face{{font-family:G;src:url(\\68ttp://img.example/g.woff2)}}.px{{width:1px;height:1px}}</style>\
+         <p style=\"font-family:F\">x</p><p style=\"font-family:G\">y</p>\
+         <img src=\"{u}/t1.gif\" width=\"1\" height=\"1\"><img src=\"{u}/t2.gif\" style=\"width:2px;height:2px\">\
+         <img src=\"{u}/t3.gif\" width=\"3\" height=\"3\"><div style=\"width:1px;height:1px;background:url({u}/t4.gif)\"></div>\
+         <img class=\"px\" src=\"{u}/t6.gif\" width=\"40\" height=\"40\">\
+         <img src=\"{u}/t5.gif\"><div style=\"width:200px;height:50px;background:url({u}/bg.png)\">z</div>"
+    );
+    let pieces = paint(cleaned(&raw));
+    let Piece::Done { fetch, asked, .. } = ended(&pieces) else {
+        panic!("{:?}", ended(&pieces));
+    };
+    let mut fetch = fetch.clone();
+    fetch.sort();
+    assert_eq!(fetch, vec![format!("{u}/bg.png"), format!("{u}/t5.gif")]);
+    assert!(asked);
+}
+
+/// The window: a bomb in the newest message is shown as its text with a
+/// note, the conversation stays open, the find still finds in it.
+#[test]
+fn the_window_shows_a_body_too_big_to_lay_out_as_its_text() {
+    let _one = serial();
+    let core = core();
+    let mut run = Runner::new();
+    let (mut a, demo) = started(Params::default(), &mut run, &core);
+    run.send(&mut a, &core, Message::Open(gmail("t-gh")));
+    run.run(&mut a, &core, SOON, |a| {
+        a.open.as_ref().is_some_and(|o| !o.loading)
+    });
+    let raw = format!("<p>{}</p>", "<span>needle </span>".repeat(70_000));
+    {
+        let o = a.open.as_mut().unwrap();
+        let m = o.messages.last_mut().unwrap();
+        m.html = Some(cleaned(&raw));
+        m.text = "needle needle".into();
+        m.id = "991".into();
+    }
+    let t = a.paint_bodies();
+    run.push(t);
+    run.run(&mut a, &core, SOON, |a| {
+        a.bodies.get("991").is_some_and(|b| b.failed.is_some())
+    });
+    let b = &a.bodies["991"];
+    assert_eq!(b.failed, Some(Why::TooBig));
+    assert_eq!(b.stage, Stage::Ready);
+    let m = a.open.as_ref().unwrap().messages.last().unwrap().clone();
+    assert!(!a.shows_html(&m), "its text is shown");
+    // never laid out again (a resize, a theme change)
+    run.push(a.paint_bodies());
+    run.settle(&mut a, &core, Duration::from_millis(200));
+    assert_eq!(a.bodies["991"].failed, Some(Why::TooBig));
+    // the find counts its text
+    run.send(&mut a, &core, Message::Find(ewe_mail::find::Msg::Open));
+    run.send(
+        &mut a,
+        &core,
+        Message::Find(ewe_mail::find::Msg::Query("needle".into())),
+    );
+    run.settle(&mut a, &core, Duration::from_millis(200));
+    assert_eq!(ewe_mail::find::count(&a).1, 2);
+    assert!(demo.pictures_asked().is_empty());
+}

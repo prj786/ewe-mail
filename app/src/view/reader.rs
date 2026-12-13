@@ -565,7 +565,27 @@ fn message<'a>(app: &'a MailApp, m: &'a Mail, expanded: bool, last: bool) -> Ele
             .padding(Padding::from([0.0, s.space_md])),
         );
     }
-    let body: Element<'a, Message> = if m.html.is_some() {
+    let failed = app.bodies.get(&m.id).and_then(|b| b.failed);
+    if let (Some(why), Some(_)) = (failed, &m.html) {
+        // not laid out: the text, and why (the painter never takes the
+        // window down, nor tries this body again)
+        let desc = match why {
+            body::Why::TooBig => "This message is too large to show as it was designed.",
+            body::Why::Broke => "This message couldn’t be shown as it was designed.",
+        };
+        col = col.push(
+            container(super::alert(
+                Tone::Neutral,
+                "file-text",
+                "Shown as text".into(),
+                desc.into(),
+                None,
+                false,
+            ))
+            .padding(Padding::from([0.0, s.space_md])),
+        );
+    }
+    let body: Element<'a, Message> = if app.shows_html(m) {
         html(app, m)
     } else {
         plain(app, m)

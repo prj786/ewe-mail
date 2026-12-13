@@ -376,7 +376,7 @@ mod tests {
             tile_css: 1024.0,
             first: vec![],
         };
-        Live::lay_out(&job).0
+        Live::lay_out(&job).0.expect("laid out")
     }
 
     #[test]

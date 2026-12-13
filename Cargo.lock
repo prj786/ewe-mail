@@ -1578,6 +1578,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "taffy",
  "tokio",
  "url",
 ]
