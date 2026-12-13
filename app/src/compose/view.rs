@@ -13,7 +13,7 @@ use ewe::iced::widget::{
 };
 use ewe::iced::{Alignment, Length, Padding, Pixels};
 use ewe::prelude::*;
-use ewe::theme::{Text as TextClass, bg, color, outline, rounded, shadow};
+use ewe::theme::{Text as TextClass, bg, color, outline, rounded};
 use ewe::widget::{AvatarSize, avatar, badge, button, dialog, kbd, modal, select, text_field};
 use mail_core::text::{file_icon, file_size, full_name, initials};
 use mail_core::types::Person;
@@ -22,7 +22,7 @@ use super::chips::{below, chips};
 use super::{BODY, Draft, FieldKey, FieldMsg, Msg, SUBJECT, Typed, Which, send_problem};
 use crate::app::{MailApp, Message};
 use crate::layout;
-use crate::view::{Look, clip, icon_btn, line, style};
+use crate::view::{Look, clip, icon_btn, line, rule, style};
 
 fn c(m: Msg) -> Message {
     Message::Compose(m)
@@ -169,15 +169,9 @@ fn suggestions<'a>(d: &'a Draft, w: Which) -> Element<'a, Message> {
     .padding(s.space_xs + t.shape.border_1)
     .width(Length::Fill)
     .max_height(8.0 * s.control_md)
-    .class(ewe::theme::Container::custom(|th: &ewe::Theme| {
-        let tk = th.tokens();
-        ewe::iced::widget::container::Style {
-            background: Some(bg(tk.color.surface_overlay)),
-            border: outline(tk.color.border_subtle, tk.shape.border_1, tk.shape.rounded),
-            shadow: shadow(tk.shadow.float),
-            ..Default::default()
-        }
-    }))
+    // `.ewe-menu`: libewe's menu surface (overlay, 1px subtle edge, rounded,
+    // the float shadow)
+    .class(ewe::theme::Container::Menu)
     .into()
 }
 
@@ -352,16 +346,6 @@ fn files<'a>(d: &'a Draft, room: f32) -> Element<'a, Message> {
             .wrap(),
     )
     .padding(Padding::from([0.0, s.space_md]))
-    .into()
-}
-
-fn rule<'a>() -> Element<'a, Message> {
-    container(
-        Space::new()
-            .width(Length::Fill)
-            .height(ewe::theme::tokens().shape.border_1),
-    )
-    .class(style::line())
     .into()
 }
 
@@ -678,14 +662,8 @@ pub fn drafts_list(app: &MailApp) -> Option<Element<'_, Message>> {
     ))
     .padding(s.space_xs + t.shape.border_1)
     .width(Length::Fill)
-    .class(ewe::theme::Container::custom(|th: &ewe::Theme| {
-        let tk = th.tokens();
-        ewe::iced::widget::container::Style {
-            background: Some(bg(tk.color.surface_overlay)),
-            border: outline(tk.color.border_subtle, tk.shape.border_1, tk.shape.rounded),
-            ..Default::default()
-        }
-    }));
+    // `.ewe-list`: the same well as the Settings page's (libewe's List)
+    .class(ewe::theme::Container::List);
     Some(
         container(
             column![

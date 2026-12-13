@@ -1452,77 +1452,21 @@ impl MailApp {
     }
 }
 
-impl App for MailApp {
-    type Message = Message;
-    const ID: &'static str = "ewe-mail-next";
-    const NAME: &'static str = "ewe Mail";
-    const VERSION: &'static str = env!("CARGO_PKG_VERSION");
-
-    fn settings() -> Settings {
-        Settings {
-            // the Tauri window: 1180 × 760, centred by Hyprland; no minimum (a
-            // tiled window gets its tile, whatever it asks)
-            size: Size::new(1180.0, 760.0),
-            min_size: None,
-            ..Settings::default()
+impl MailApp {
+    /// After a message or a launch: when the Settings page went by any way
+    /// (the rail, Esc, a folder, a launch handed over, a draft continued), a
+    /// signature still being typed is written now, not when the page comes
+    /// back.
+    fn after_route(&mut self, was_settings: bool, t: Task<Message>) -> Task<Message> {
+        if was_settings && self.route != Route::Settings {
+            return Task::batch([t, crate::settings::page_left(self)]);
         }
+        t
     }
 
-    fn init(core: &Core) -> (Self, Task<Message>) {
-        crate::trace::mark("init");
-        let launch = Launch::parse(&core.args);
-        let demo_params = match (&launch.shot, &launch.demo) {
-            (Some(scene), _) => Some(shot::params(scene)),
-            (None, Some(q)) => {
-                let mut p = Params::parse(q);
-                p.live = true;
-                Some(p)
-            }
-            _ => None,
-        };
-        let demo = demo_params.map(Demo::new);
-        let size = launch.shot_size.map_or(core.window_size, |s| {
-            Size::new(
-                s.width.min(core.window_size.width),
-                s.height.min(core.window_size.height),
-            )
-        });
-        let mut app = MailApp::new(launch, demo, size);
-        if let Some(scene) = app.launch.shot.clone() {
-            app.pending_shot = shot::step(&scene);
-        }
-        let mut tasks = Vec::new();
-        if let Some(d) = &app.demo {
-            d.arrive_later();
-            app.events_key = events::register(app.api.clone());
-            tasks.push(app.boot());
-        } else {
-            // the engine opens its cache off the UI thread, then the window reads
-            tasks.push(Task::perform(
-                mail_core::rt::run(async {
-                    let mail = match mail_core::sync::Mail::open() {
-                        Ok(m) => m,
-                        Err(e) => {
-                            // a cache that cannot be opened is no reason not to read mail
-                            eprintln!("ewe-mail: {e}; working without a cache file");
-                            match mail_core::cache::Cache::in_memory() {
-                                Ok(c) => mail_core::sync::Mail::new(c),
-                                Err(_) => return None,
-                            }
-                        }
-                    };
-                    Some(Api::new(mail))
-                }),
-                |api| match api {
-                    Some(api) => Message::Started(api),
-                    None => Message::Accounts(0, Err("The mail cache could not be opened.".into())),
-                },
-            ));
-        }
-        (app, Task::batch(tasks))
-    }
-
-    fn update(&mut self, core: &Core, message: Message) -> Task<Message> {
+    /// One message (the App impl's `update` runs this, then
+    /// [`Self::after_route`]).
+    fn step(&mut self, core: &Core, message: Message) -> Task<Message> {
         match message {
             Message::Started(api) => {
                 self.api = Some(api);
@@ -1816,6 +1760,83 @@ impl App for MailApp {
             Message::Nothing => Task::none(),
         }
     }
+}
+
+impl App for MailApp {
+    type Message = Message;
+    const ID: &'static str = "ewe-mail-next";
+    const NAME: &'static str = "ewe Mail";
+    const VERSION: &'static str = env!("CARGO_PKG_VERSION");
+
+    fn settings() -> Settings {
+        Settings {
+            // the Tauri window: 1180 × 760, centred by Hyprland; no minimum (a
+            // tiled window gets its tile, whatever it asks)
+            size: Size::new(1180.0, 760.0),
+            min_size: None,
+            ..Settings::default()
+        }
+    }
+
+    fn init(core: &Core) -> (Self, Task<Message>) {
+        crate::trace::mark("init");
+        let launch = Launch::parse(&core.args);
+        let demo_params = match (&launch.shot, &launch.demo) {
+            (Some(scene), _) => Some(shot::params(scene)),
+            (None, Some(q)) => {
+                let mut p = Params::parse(q);
+                p.live = true;
+                Some(p)
+            }
+            _ => None,
+        };
+        let demo = demo_params.map(Demo::new);
+        let size = launch.shot_size.map_or(core.window_size, |s| {
+            Size::new(
+                s.width.min(core.window_size.width),
+                s.height.min(core.window_size.height),
+            )
+        });
+        let mut app = MailApp::new(launch, demo, size);
+        if let Some(scene) = app.launch.shot.clone() {
+            app.pending_shot = shot::step(&scene);
+        }
+        let mut tasks = Vec::new();
+        if let Some(d) = &app.demo {
+            d.arrive_later();
+            app.events_key = events::register(app.api.clone());
+            tasks.push(app.boot());
+        } else {
+            // the engine opens its cache off the UI thread, then the window reads
+            tasks.push(Task::perform(
+                mail_core::rt::run(async {
+                    let mail = match mail_core::sync::Mail::open() {
+                        Ok(m) => m,
+                        Err(e) => {
+                            // a cache that cannot be opened is no reason not to read mail
+                            eprintln!("ewe-mail: {e}; working without a cache file");
+                            match mail_core::cache::Cache::in_memory() {
+                                Ok(c) => mail_core::sync::Mail::new(c),
+                                Err(_) => return None,
+                            }
+                        }
+                    };
+                    Some(Api::new(mail))
+                }),
+                |api| match api {
+                    Some(api) => Message::Started(api),
+                    None => Message::Accounts(0, Err("The mail cache could not be opened.".into())),
+                },
+            ));
+        }
+        (app, Task::batch(tasks))
+    }
+
+    fn update(&mut self, core: &Core, message: Message) -> Task<Message> {
+        let on_settings = self.route == Route::Settings;
+        let t = self.step(core, message);
+        self.after_route(on_settings, t)
+    }
 
     fn view<'a>(&'a self, core: &'a Core) -> ewe::Element<'a, Message> {
         crate::view::window(self, core)
@@ -1854,7 +1875,9 @@ impl App for MailApp {
         // asked for, once the window is ready
         self.launch.ask = Launch::parse(&args).ask;
         if self.boot == Boot::Ready {
-            self.take_launch()
+            let on_settings = self.route == Route::Settings;
+            let t = self.take_launch();
+            self.after_route(on_settings, t)
         } else {
             Task::none()
         }

@@ -761,12 +761,9 @@ fn conversation<'a>(app: &'a MailApp, one_pane: bool) -> Element<'a, Message> {
         .id(CONV)
         .width(Length::Fill)
         .height(Length::Fill);
-    let mut page = column![
-        head,
-        container(space().width(Length::Fill).height(t.shape.border_1)).class(style::line()),
-    ]
-    .width(Length::Fill)
-    .height(Length::Fill);
+    let mut page = column![head, super::rule(),]
+        .width(Length::Fill)
+        .height(Length::Fill);
     // the find bar (Ctrl+F), under the header
     if let Some(bar) = crate::find::bar(app) {
         page = page.push(bar);

@@ -211,6 +211,13 @@ fn fill(app: &mut MailApp) {
         .collect();
 }
 
+/// The page went (any way but the rail's Settings, which flushes itself):
+/// every field left at once. A second call writes nothing (a field equal to
+/// what is shown is not written).
+pub fn page_left(app: &mut MailApp) -> Task<Message> {
+    flush(app)
+}
+
 /// Every field left at once (the page is going).
 fn flush(app: &mut MailApp) -> Task<Message> {
     let emails: Vec<String> = app

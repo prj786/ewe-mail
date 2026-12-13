@@ -614,18 +614,11 @@ fn senders(app: &MailApp) -> Vec<String> {
     app.senders().into_iter().map(|a| a.id.clone()).collect()
 }
 
-/// The signature of the account `account` sends from: the exact address
-/// first, then lower-cased — the settings slice's lookup
-/// (`ewe_mail::settings::signature(&app.settings, email)`; at the merge this
-/// calls it), so a mixed-case account address finds its signature.
+/// The signature of the account `account` sends from: the Settings page's
+/// lookup (its exact address, else lower-cased), so the two never disagree.
 fn signature_for(app: &MailApp, account: &str) -> String {
-    let Some(a) = app.account(account) else {
-        return String::new();
-    };
-    let sigs = &app.settings.signatures;
-    sigs.get(&a.email)
-        .or_else(|| sigs.get(&a.email.to_lowercase()))
-        .cloned()
+    app.account(account)
+        .map(|a| crate::settings::signature(&app.settings, &a.email))
         .unwrap_or_default()
 }
 

@@ -34,7 +34,7 @@ use std::ops::Range;
 use ewe::iced::advanced::widget::operation::{Operation, Outcome, Scrollable};
 use ewe::iced::font::Weight;
 use ewe::iced::keyboard::{self, Key as IcedKey, key::Named};
-use ewe::iced::widget::{Id, column, container, row, space};
+use ewe::iced::widget::{Id, column, container, row};
 use ewe::iced::{Alignment, Length, Padding, Rectangle, Subscription, Task, Vector, event};
 use ewe::prelude::*;
 use ewe::theme::Text as TextClass;
@@ -44,7 +44,7 @@ use crate::app::{BodyMsg, MailApp, Message, Quiet};
 use crate::body::text::{Rect, SelectOp};
 use crate::body::worker::{self, Answer, Ask};
 use crate::body::{self, Marks};
-use crate::view::{Look, icon_btn, line, style};
+use crate::view::{Look, icon_btn, line};
 
 /// The find field's id (Ctrl+F focuses it).
 pub const FIELD: &str = "mail-find";
@@ -864,7 +864,7 @@ pub fn bar(app: &MailApp) -> Option<Element<'_, Message>> {
             container(row)
                 .padding(Padding::from([s.space_xs, s.space_md]))
                 .width(Length::Fill),
-            container(space().width(Length::Fill).height(t.shape.border_1)).class(style::line()),
+            crate::view::rule(),
         ]
         .into(),
     )

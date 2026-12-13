@@ -312,8 +312,7 @@ pub fn view(app: &MailApp) -> Element<'_, Message> {
                 format!("{} · {word}", a.email)
             };
             column![
-                container(space().width(Length::Fill).height(t.shape.border_1))
-                    .class(super::style::line()),
+                super::rule(),
                 ewe::widget::tooltip::tooltip(
                     container(glyph)
                         .center_x(Length::Fill)

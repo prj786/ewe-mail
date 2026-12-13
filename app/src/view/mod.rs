@@ -49,6 +49,18 @@ pub fn clip(
         .class(class)
 }
 
+/// A 1px rule across in `border-subtle` (a head's bottom edge, the find
+/// bar's, an account's top in the compact rail, between compose's fields).
+pub fn rule<'a, M: 'a>() -> ewe::iced::Element<'a, M, ewe::Theme> {
+    container(
+        Space::new()
+            .width(Length::Fill)
+            .height(ewe::theme::tokens().shape.border_1),
+    )
+    .class(style::line())
+    .into()
+}
+
 /// What an icon button stands for besides its glyph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Look {
