@@ -301,7 +301,7 @@ fn pane<'a>(app: &'a MailApp, core: &'a Core) -> Element<'a, Message> {
                 })
                 .action(button("Try again").on_press(Message::Retry)),
         ),
-        Boot::Ready if app.route == Route::Settings => crate::settings::view(),
+        Boot::Ready if app.route == Route::Settings => crate::settings::view(app),
         Boot::Ready if app.accounts.is_empty() => {
             let sync = app.sync_app;
             let actions = row![

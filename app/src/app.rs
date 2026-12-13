@@ -217,6 +217,8 @@ pub enum Message {
     Done(Result<(), String>, &'static str),
     Compose(compose::Msg),
     ToggleSettings,
+    /// The Settings page's own (settings.rs).
+    SettingsPage(crate::settings::Msg),
     Key(Key),
     Menu(Option<MenuOpen>),
     Toast(ToastEvent),
@@ -262,6 +264,8 @@ pub struct MailApp {
     pub menu: Option<MenuOpen>,
     pub settings: mail_core::api::Settings,
     pub settings_ready: bool,
+    /// The Settings page: its signature fields and writes.
+    pub settings_page: crate::settings::State,
     pub compose: compose::State,
     pub toasts: Toasts<Message>,
     // the window
@@ -359,6 +363,7 @@ impl MailApp {
             menu: None,
             settings: mail_core::api::Settings::default(),
             settings_ready: false,
+            settings_page: crate::settings::State::default(),
             compose: compose::State::default(),
             toasts: Toasts::new().with_limit(1),
             window,
@@ -1719,14 +1724,8 @@ impl App for MailApp {
                 Task::none()
             }
             Message::Compose(m) => self.update_compose(m),
-            Message::ToggleSettings => {
-                self.route = if self.route == Route::Settings {
-                    Route::Mail
-                } else {
-                    Route::Settings
-                };
-                Task::none()
-            }
+            Message::ToggleSettings => crate::settings::toggle(self),
+            Message::SettingsPage(m) => crate::settings::update(self, m),
             Message::Key(k) => self.key(k),
             Message::Menu(m) => {
                 self.menu = m;
