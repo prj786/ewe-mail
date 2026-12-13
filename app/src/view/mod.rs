@@ -158,6 +158,11 @@ pub fn alert<'a>(
         r = r.push(a);
     }
     let pad = Padding::from([s.space_s, s.space_s + s.space_xs]);
+    // the alert's 1px border (transparent in a tone) takes room in CSS
+    let boxed = Padding::from([
+        s.space_s + t.shape.border_1,
+        s.space_s + s.space_xs + t.shape.border_1,
+    ]);
     if banner {
         let edge = if tone == Tone::Neutral {
             style::line()
@@ -177,7 +182,7 @@ pub fn alert<'a>(
         .into();
     }
     container(r)
-        .padding(pad)
+        .padding(boxed)
         .width(Length::Fill)
         .class(style::alert(tone))
         .into()

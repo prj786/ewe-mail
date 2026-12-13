@@ -17,7 +17,8 @@ here=$(dirname "$(realpath "$0")")
 repo=$(realpath "$here/..")
 scenes=("$@")
 if [ ${#scenes[@]} -eq 0 ]; then
-  mapfile -t scenes < <(sed -n 's/^| `\([a-z0-9-]*\)` |.*/\1/p' "$here/scenes.md")
+  # the rows of "## The scenes" (the table above it lists the mock's threads)
+  mapfile -t scenes < <(sed -n '/^## The scenes/,$ s/^| `\([a-z0-9-]*\)` |.*/\1/p' "$here/scenes.md")
 fi
 ewe=${EWE_DIR:-}
 if [ -z "$ewe" ]; then

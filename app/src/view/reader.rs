@@ -297,10 +297,10 @@ fn files<'a>(app: &MailApp, m: &'a Mail, list: Vec<&'a AttachmentInfo>) -> Eleme
             .align_y(Alignment::Center),
         )
         .padding(Padding {
-            top: s.space_xs,
-            right: s.space_xs,
-            bottom: s.space_xs,
-            left: s.space_s,
+            top: s.space_xs + t.shape.border_1,
+            right: s.space_xs + t.shape.border_1,
+            bottom: s.space_xs + t.shape.border_1,
+            left: s.space_s + t.shape.border_1,
         })
         .width(Length::Fill)
         .class(style::file());
@@ -346,28 +346,42 @@ fn message<'a>(app: &'a MailApp, m: &'a Mail, expanded: bool, last: bool) -> Ele
                     .class(TextClass::Tone(Tone::Warning)),
             );
         }
+        // `.message__line`: 13px and 11px text on one baseline
+        let drop = super::list::baseline_drop(s.font_md, s.font_xs);
         let who = column![
             row![
-                clip(
-                    from,
-                    s.font_md,
-                    s.line_md,
-                    if m.unread {
-                        Weight::Semibold
-                    } else {
-                        Weight::Medium
-                    },
-                    TextClass::Primary
+                container(
+                    clip(
+                        from,
+                        s.font_md,
+                        s.line_md,
+                        if m.unread {
+                            Weight::Semibold
+                        } else {
+                            Weight::Medium
+                        },
+                        TextClass::Primary
+                    )
+                    .width(Length::Fill)
                 )
+                .padding(Padding {
+                    bottom: drop,
+                    ..Padding::ZERO
+                })
                 .width(Length::Fill),
-                line(
+                container(line(
                     app.clock.when(m.date),
                     s.font_xs,
                     s.line_md,
                     Weight::Normal,
                     TextClass::Muted
-                ),
+                ))
+                .padding(Padding {
+                    top: drop,
+                    ..Padding::ZERO
+                }),
             ]
+            .align_y(Alignment::Start)
             .spacing(s.space_xs)
             .align_y(Alignment::Center),
             clip(
@@ -380,6 +394,9 @@ fn message<'a>(app: &'a MailApp, m: &'a Mail, expanded: bool, last: bool) -> Ele
         ]
         .spacing(s.space_xxs)
         .width(Length::Fill);
+        // `min-height: control-xl`, `padding-block: xs`; the card's 1px
+        // border takes room in CSS (iced draws it inside): padding + border
+        let b = t.shape.border_1;
         let head = container(
             row![face, who, marks]
                 .spacing(s.space_s + s.space_xs)
@@ -388,9 +405,9 @@ fn message<'a>(app: &'a MailApp, m: &'a Mail, expanded: bool, last: bool) -> Ele
         .padding(Padding::from([s.space_xs, s.space_md]))
         .width(Length::Fill)
         .center_y(Length::Shrink);
-        let head = column![space().height(0.0).width(Length::Fill), head];
-        return iced_button(container(head).width(Length::Fill).height(Length::Shrink))
-            .padding(0)
+        let head = ewe::widget::bounded(head).min_height(s.control_xl);
+        return iced_button(head)
+            .padding(b)
             .width(Length::Fill)
             .class(style::folded())
             .on_press(Message::Expand(m.id.clone()))
@@ -406,8 +423,14 @@ fn message<'a>(app: &'a MailApp, m: &'a Mail, expanded: bool, last: bool) -> Ele
         TextClass::Muted,
     )
     .width(Length::Fill);
+    // `.message__line`: the name (13px), the address and the date (11px) on one baseline
+    let drop = super::list::baseline_drop(s.font_md, s.font_xs);
+    let down = Padding {
+        top: drop,
+        ..Padding::ZERO
+    };
     let line1 = row![
-        clip(
+        container(clip(
             from,
             s.font_md,
             s.line_md,
@@ -417,18 +440,23 @@ fn message<'a>(app: &'a MailApp, m: &'a Mail, expanded: bool, last: bool) -> Ele
                 Weight::Medium
             },
             TextClass::Primary
-        ),
-        email,
-        line(
+        ))
+        .padding(Padding {
+            bottom: drop,
+            ..Padding::ZERO
+        }),
+        container(email).padding(down).width(Length::Fill),
+        container(line(
             app.clock.full_date(m.date),
             s.font_xs,
             s.line_md,
             Weight::Normal,
             TextClass::Muted
-        ),
+        ))
+        .padding(down),
     ]
     .spacing(s.space_xs)
-    .align_y(Alignment::Center);
+    .align_y(Alignment::Start);
     let mut to_line = format!("to {}", {
         let l = people_list(app, &m.to);
         if l.is_empty() { "me".to_string() } else { l }
@@ -566,6 +594,7 @@ fn message<'a>(app: &'a MailApp, m: &'a Mail, expanded: bool, last: bool) -> Ele
     // `.message.is-open > :last-child { padding-bottom: md }`
     col = col.push(space().height(s.space_md - s.space_s));
     container(col)
+        .padding(t.shape.border_1)
         .width(Length::Fill)
         .class(style::card(true))
         .into()
