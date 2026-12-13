@@ -170,6 +170,114 @@ file name travels as `Quiet` (its length in `{:?}`). Tested over a whole session
 (`debug_prints_no_mail_text`). Secrets were never in a `Debug` type (the engine's `Secret`, the
 keyring lookups).
 
+## Architecture (phase 3: one app)
+
+`int/mail-phase2` merged the three slices (`mail/settings` 2592488, `mail/compose` e21fd80,
+`mail/find` 96feed4 → merge `6ca438f`) and made them one app. Phase 1's map above still holds;
+what the slices added and what phase 3 joined:
+
+### The module map, as merged (`app/src`)
+
+```
+app.rs          + Message::Compose(compose::Msg), SettingsPage(settings::Msg), Find(find::Msg);
+                  MailApp.compose / .settings_page / .find. `update` = `step` then
+                  `after_route`: whenever the Settings page goes by ANY way (the rail, Esc, a
+                  folder, a draft continued, a launch handed over through `activate`), a
+                  signature still being typed is written at once (settings::page_left; a
+                  second flush writes nothing: a value equal to the one shown is never written)
+compose.rs      Compose.svelte + AddressField.svelte + drafts.js: ways in (Compose, c, New
+                  message, mailto:/--compose, Reply/Reply all/Forward + r/a/f under the thread,
+                  a kept draft), From (senders; the signature follows it, looked up by
+                  settings::signature), To/Cc/Bcc chips + `suggest`, Subject, the text, attach
+                  (ewe::dialog open → attach_offer; ewe::transfer drops → attach_dropped), Send
+                  held UNDO_SEND with Undo, Discard (asks), parkCompose/discardIfEmpty, the drop
+                  veil, `closing` (the window's close: what is held is sent, sends in flight
+                  waited for ≤ CLOSE_WAIT 130 s, a failure kept as a draft)
+compose/view.rs the form (pane or inline), the suggestion list (libewe Menu look), Unsent
+                  drafts (libewe List look, as the Settings page's wells), the veil, "Discard
+                  this message?"
+compose/chips.rs the chips box (`.ewe-input--chips`: tags + a bare input that wrap, focus-within)
+compose/store.rs drafts.json ($XDG_STATE_HOME/<App::ID>/, atomic, 0600, ≤ 20, never attachment
+                  tokens); 0.1.0's WebKit localStorage drafts imported once from a private copy
+settings.rs     Settings.svelte: Reading (remote_images, mark_read), a signature per account
+                  (a text editor in `Leave`: iced reports no blur), Accounts (ewe Sync's: no
+                  secret field), Keys; one `set_setting` per change, one write per setting in
+                  flight, the newest wish next, a failure restores only its own setting;
+                  `signature(&Settings, email)` (exact, else lower-cased) is THE lookup —
+                  compose uses it
+find.rs         the find bar (Ctrl+F; with nothing open the list's search), n of m, Enter /
+                  Shift+Enter, F3, Ctrl+G; one selection in the conversation (Sel::Html |
+                  Sel::Plain); Ctrl+C; the current match revealed (Reveal operation)
+find/plain.rs   a plain body that selects and finds: phase 1's rich text paragraph drawn by
+                  the app's widget with marks behind the words (libewe rich text has none)
+body/worker.rs  the painter is an ACTOR: it keeps a few live Blitz documents (the oldest
+                  dropped), paints tiles on demand as they scroll into view (64 MB budget),
+                  answers hit tests, selection, copy and find; generations unique for the app's
+                  life, a superseded drag/find skipped
+body/text.rs    a live document's words: positions per inline root (Parley), Blitz's selection,
+                  the selected text (inline runs on, a tab between cells, a newline between
+                  blocks), find boxes
+body/view.rs    the paper widget: tiles in view only, marks in their own layer (iced draws quads
+                  before images within one layer), links on release, press/drag/double/triple/
+                  Shift+click, which part is in view
+body/prepare.rs + `tame` (nesting ≤ MAX_DEPTH 200, elements counted: > MAX_ELEMENTS 25 000 →
+                  its text), trackers ≤ 3 px, URLs parsed as the painter parses them,
+                  `data-ewe-pic` ties an <img> to its URL
+body/engine.rs  + `Why` (TooBig | Broke) / `Piece::Failed`; the fetch list from the laid-out
+                  DOM (`laid_pictures`: <img>s not tiny by computed style + backgrounds on shown,
+                  not-tiny elements); the height held to MAX_TILES; `Live::weight`
+body/gate.rs    + every picture sized by its header first (`mail_core::pictures::sniff`): ≤ 4096²,
+                  ≤ DOC_PIXELS per document, known formats only; fonts compared as parsed URLs
+body/worker.rs  + STACK 256 MiB, catch_unwind per command, a fresh painter after a panic or a
+                  death, documents within DOCS_BUDGET 384 MB
+view/mod.rs     + `rule()`: THE 1px border-subtle rule (the reader's head, the find bar, the
+                  compact rail's accounts, compose's fields) — no module builds its own
+```
+
+### Keys, Escape, subscriptions (one order)
+
+- **Escape** (keys.rs `Key::Back`): an open menu → the find bar (find::Close: its current match
+  becomes the selection) → compose's rule (an untouched draft goes, a written inline reply is
+  parked, a new message stays) → the conversation → Settings → a toast. Inside a field Escape
+  is the field's (the find field closes the bar; a chips field clears its text, then Discard;
+  the editor leaves).
+- **Subscriptions**: the engine's events, toasts, the 30 s tick, window focus/resize/scale,
+  the page's keys (keys.rs), compose's (`ewe::transfer::drops` always; Ctrl+Enter while a
+  draft is open and no field took it), find's (Ctrl+F, Ctrl+G, F3; Ctrl+C when no field took
+  it). Ctrl+C in a field is the field's own copy.
+- **Portals**: one path each, both libewe's `ewe::dialog` — `open_file` (Attach, multiple) in
+  compose, `save_file` (Save attachment → attachment_write) in app.rs. Nothing prints (0.1.0
+  had no print either).
+
+### The gate after the merge (tested, `app/tests/together.rs`)
+
+Find, selection, copy and tiles painted on demand ask nothing of the web; Show on the heavy
+newsletter asks for exactly its eight pictures and never its tracking pixel, web font or
+`@import`; a find over the painted pictures asks nothing more. `flows.rs`' gate tests and
+`body/gate.rs`' unit tests pass unchanged on the merge.
+
+### The review's fixes (phase 3, Fable review of `6ca438f`: BLOCK, 3 HIGH — all fixed)
+
+Each finding has a regression test built from the review probe's crafted inputs.
+
+| # | finding | the fix | commit | test |
+|---|---|---|---|---|
+| 1 HIGH | pictures fetched on open, no bar: `pictures_allowed()` was true when the engine's text scan (`names_remote`) saw no remote URL — CSS escapes (`url(\68ttp://…)`), a space before the URL, a CSS line continuation, an escaped `@font-face` slip past it | permission is ONLY Show / Always for the sender / `remote_images = always`; the bar shows when the scan says so OR the gate saw the body ask the web (`asks_for_pictures`); the first paint never shows pictures | `5c90f3c` | `tests/privacy.rs`: 8 spellings, a 127.0.0.1 listener that hears nothing, the bar up |
+| 2 HIGH | 1 000 nested `<div>`s (6 KB) overflowed the painter's 2 MiB stack → SIGABRT, and the newest message re-opens it | the painter thread's stack is 256 MiB (virtual); `prepare::tame` drops tags nested deeper than 200; `clean::cap_depth` holds the raw mail to 200 levels before ammonia's parser (quadratic in depth: 6.8 s → 13 ms for 10 000 divs) | `bc14e0c`, `7dc19d6` | `tests/bombs.rs` (10 000-deep divs, tables, inline-blocks), `prepare`, `clean` |
+| 3 HIGH | 70 000 `<span>`s in one block panic in Parley ("too many styles") under `panic = "abort"`; the painter dead, every body "Painting" for ever | release unwinds; every painter command under `catch_unwind`; a body that panicked answers `Failed` → shown as its text ("Shown as text"), never laid out again; the thread hands its queue to a fresh painter (fresh font context); a painter gone for any reason is restarted by the next command; bodies over 25 000 elements are not laid out at all | `bc14e0c` | `tests/bombs.rs`: a forced panic ×3, 70 000 runs, the window showing a bomb as text, Taffy's own assertion on `height: calc(1px / 0)` caught |
+| 4 MED-HIGH | decompression bombs (one 470 KB `data:` PNG = 11 000² → 970 MB), a 600² table (9.7 s, 2.1 GB), documents kept by count | `mail_core::pictures::sniff` (PNG/JPEG/GIF/WebP/BMP/SVG headers): the gate (`data:` and fetched) and the fetcher refuse > 4096², formats that can't be sized first, SVGs with pictures of their own, and more than two such per document; > 25 000 elements or > 32 MB → its text; the painter keeps ≤ 384 MB of documents by weight | `bc14e0c` | gate, mail-core pictures, `tests/bombs.rs` |
+| 5 MED | the real URL never shown (phishing) | the href under the pointer at the conversation's bottom left; a link whose text is itself an address on another host asks "Open this link?" (`body::deceptive`) | `d6578c5` | `body` unit cases, `tests/privacy.rs` through the window |
+| 6 MED | font refusal by raw string (`HTTP://` fetched as a picture) | the fetch list is the laid-out document's own: prepare's `<img>`s (URLs parsed as the painter parses them) + the CSS backgrounds Stylo resolved on shown elements — a font is never on it; the gate compares fonts as parsed URLs | `bc14e0c` | `tests/bombs.rs` |
+| 7 MED | tracker holes with pictures on (`style="width:2px"`, `width=3`, a 1×1 `div` background) | a tracker is a box of ≤ 3 px by attributes, its own style, or its computed width/height (a stylesheet's class); CSS backgrounds on such or hidden elements are never fetched | `bc14e0c` | `prepare`, `tests/bombs.rs` |
+| 8 LOW-MED | `height: calc(1px / 0)` → an infinite layout into iced | the height is held to `MAX_TILES` tiles, non-finite link boxes dropped | `bc14e0c` | `tests/bombs.rs` |
+| 9 LOW | the close hold wrote the drafts file once, at the end (a kill → a sent message kept as unsent → sent twice) | written after each message that went | `f4272ff` | `tests/compose.rs` (a spy back end reads the file at each send) |
+| 10 LOW | `~/.cache/ewe-mail` 0755, `mail.sqlite` 0644 | folder and `open/` 0700, the database and its `-wal`/`-shm` 0600, narrowed on open (shared mail-core: the Tauri build on this branch too) | `f4272ff` | `cache.rs` |
+
+Noted, not changed: "Always for <sender>" keys on the From address, which a sender can spoof
+(inherited from 0.1.0: a spoofed From can borrow a trusted sender's pictures permission). The
+released 0.1.0 has finding 1 too (its frame's CSP allows http(s) pictures when `!m.remote`): the
+lead hotfixes it on `main`, separately.
+
 ## Phase 2: the split
 
 Base: `feat/mail-libewe` (Status has the SHA). Each slice branches off it (`mail/<slice>`, its own
@@ -269,7 +377,13 @@ answers wrapped per scene before the page boots, a real virtual pointer for hove
 the same ids, the same pinned clock) and the scene's steps; `--shot-width=` lays the root out
 narrower inside cage's output.
 
-## Known differences from 0.1.0 (phase 1)
+## Known differences from 0.1.0 (final, phase 3)
+
+Every scene of `scripts/scenes.md` (53) and the slices' nine new ones, both themes, shot from
+the merged build beside 0.1.0 and looked at (`…/scratchpad/mail-port/int/report.md`). The merged
+build's shots are pixel-identical to the slices' own and to phase 1's for every scene no slice
+touched (phase 3 changed no look). What still differs, deduplicated across phase 1 and the
+three slices:
 
 **Fixes of 0.1.0 bugs (shot as 0.1.0 draws them; the libewe app does what 0.1.0 meant)**
 - **The More menus float** (thread-menu, message-menu): 0.1.0's Menu.svelte gives the menu
@@ -278,48 +392,109 @@ narrower inside cage's output.
 - **The list fits one pane** (inbox-w900/-w700/-w560): 0.1.0's `.split__list` (`flex: 1`, `min-width:
   auto`) grew to the unwrapped snippets (~1230 px) and the pane cut off the times, the search's
   end and the pane's right edge.
+- **Settings writes**: a failed write puts back only its own setting (0.1.0 reverted the whole
+  settings object); one write per setting at a time, the newest wish next (0.1.0 could finish
+  two `ewe-conf` runs out of order and keep the older value); a signature is saved when its
+  field is left — a click elsewhere, Tab, Esc, the window losing focus, or the page going by
+  any way, a launch's hand-over included; a mixed-case account address finds its signature
+  (0.1.0 looked up the exact key only, the engine reads them back lower-cased).
 
-**Intended**
-- Pictures shown come from the demo's fixtures in shots (0.1.0's shooter has no network: broken
-  pictures). Remote pictures are fetched by Mail's own fetcher through the back end, never by the
-  painter (0.1.0: WebKit under a CSP).
-- A tracking pixel and a hidden picture are never fetched even with pictures on (0.1.0 fetched any
-  `<img>` once pictures were allowed); `@font-face` web fonts are refused as before (`font-src
-  data:`); a CSS background picture is fetched once pictures are allowed, as before (`img-src`).
+**Intended (new, or decided)**
+- **Find in a message** (Ctrl+F, the bar under the conversation's header, n of m, Enter /
+  Shift+Enter, F3, Ctrl+G, Esc): new — 0.1.0 had no find bar. With no
+  conversation open Ctrl+F is the list's search (`/`). Closing the bar makes the current match
+  the selection (as a browser does).
+- **Selection and copy** are the app's (0.1.0's were WebKit's): press and drag, double click
+  (word), triple click (paragraph), Shift+click, Ctrl+C. Its limits: an inline-block's text is
+  skipped in a selection; one newline between paragraphs (WebKit: a blank line); no auto-scroll
+  while dragging at the pane's edge; CJK words are selected by Unicode word breaks (no
+  dictionary); blank lines of a plain text are not highlighted; a relayout (a width change,
+  pictures shown, the theme) clears the selection.
+- **Links open on release**, not on press, so text inside a link can be selected.
+- **A link's address shows** at the conversation's bottom left while the pointer is on it (0.1.0
+  showed none), and **a link whose text is itself another address** ("paypal.com" going to
+  evil.example) asks "Open this link?" first (review finding 5; `link-hover`, `link-ask`).
+- **Pictures only when the person says so** (Show, Always for the sender, Always show pictures).
+  0.1.0 (and this port before the review) loaded them at once for a message its text scan
+  thought had none — a scan that CSS escapes and stray spaces fool; the bar now also shows when
+  the painter saw the body ask the web.
+- **Remote pictures** come from Mail's own fetcher through the back end, never from the painter
+  (0.1.0: WebKit under a CSP); shots show the demo's fixtures (0.1.0's shooter had no network:
+  broken pictures). A tracking pixel — a box of 3 px or less by its attributes, its own style or
+  a stylesheet's computed width/height — and a hidden picture are never fetched even with
+  pictures on (0.1.0 fetched any `<img>` once allowed); a CSS background is fetched once
+  pictures are allowed, as before, except on an element hidden or 3 px or less (and, a limit, on
+  an element whose size its stylesheet does not give as a length: never judged tiny, fetched);
+  `@font-face` web fonts and stylesheets/`@import` are refused as before. A picture whose header
+  says more than 4096 × 4096 px, a format that cannot be sized from its header (AVIF, TIFF, ICO,
+  …), an SVG with pictures of its own, or past two such per message stays blank. A list of
+  known tracker hosts: later (open question 4).
+- **A body too big or too odd to lay out** (> 25 000 elements or > 32 MB, or one the painter
+  failed on) is shown as its text under "Shown as text" (`html-too-big`) — 0.1.0's WebKit
+  would have tried (and could hang its web process). Nesting deeper than 200 levels loses its
+  tags (its text stays).
+- **Drafts** live in the app's own state file; 0.1.0's (WebKit localStorage) are imported once,
+  read-only, at the first start. A message waiting out Undo stays in the drafts file until it
+  has gone (a close or a crash mid-way loses nothing); Undo while another message is being
+  written keeps that one (parked, as 0.1.0's parkCompose).
+- **The window closes at once** while held sends finish in the background (≤ 130 s); 0.1.0
+  held the window open until they went. A message that could not go is kept as a draft.
+- **Chips** are made when an address field is left by Tab/Enter/a comma/a space after a whole
+  address, when another field takes the keyboard, and on Send (0.1.0: also on the input's
+  blur, which iced does not report).
 
 **Accepted (the toolkit)**
-- Text is cosmic-text's, not WebKit's: ~2 % wider, so a line near its edge wraps a word earlier
-  (the empty pane's "j and k move"); no letter-spacing (the rail's account lines: `tracking-wide`).
-- iced's scrollbar shows while the conversation overflows (WebKit's overlay hid it).
-- The paper's top corners: the painted tile is square (tiny-skia ignores an image's radius) over
-  the paper's `secondary` corners.
+- **Text** is cosmic-text's, not WebKit's: ~2 % wider, glyphs ~1 px higher, so a line near its
+  edge wraps a word earlier (the empty pane's "j and k move"); no letter-spacing (the rail's
+  account lines, Settings' overlines: `tracking-wide`).
+- **Scrollbars** are iced's, shown while the conversation, a long draft or the Settings page
+  overflows (WebKit's overlay hid them).
+- **Focus rings and the caret** show at once on programmatic focus (the reply's text, the To
+  field, the find field): WebKit's `:focus-visible` waited for a key.
+- **From** is libewe's select (the design system's: a chevron, its own open list), not the
+  page's native `<select>` with its triangle.
+- **The text** of a long message scrolls inside iced's text editor (its own scrollbar); the
+  signature box in Settings grows with its text to 10 lines, then scrolls (0.1.0's was two rows
+  the person could drag taller).
+- **libewe's switch** draws the knob's ✓/✕ with more contrast than 0.1.0's (as in ewe Settings).
+- **The paper's top corners**: the painted tile is square (tiny-skia ignores an image's radius)
+  over the paper's `secondary` corners.
 - Highlighted search words in a row end without "…" (rich text has no ellipsis: clipped).
 - A shot's hover is drawn by the scene (`row-hover`), not by a pointer.
-- The body has no text selection or copy yet (phase 2 find), nor a link's URL anywhere on hover
-  (0.1.0 showed none either).
 - The toast sits ~4 px lower (libewe's toaster: `window-gap` − `slide-offset` from the bottom,
   the page's `space-s + space-xs`) and its timer line runs in a shot (no `still`).
 - "Load more" is the list's last row (a virtual list's rows are one height): the list ends a few
   px lower than the page's button under its rows.
-- The phase-2 placeholders: compose, reply, replyall, forward, compose-suggest, compose-w900,
-  drafts, settings, settings-w700 show "… comes in the next part of this port" where 0.1.0 shows
-  the real thing.
+- **Drops from other apps** do not reach the window on Hyprland today (libewe's transfer; a fix
+  is in progress on libewe `fix/hyprland-drops`): Attach works, a drop does not yet.
 
-## Open questions (for the lead)
+## Open questions (for the lead; phase 3's state)
 
 1. At the switch the binary and App::ID become **`ewe-mail-app`** (the class is load-bearing:
    dock, focus-or-launch, markLaunch); the journal identifier follows (libewe logs panics under
-   App::ID).
-2. Unsent drafts live in WebKit's localStorage (`ewe-mail.drafts`): import them once at the
-   switch (reading WebKit's sqlite file) or let them go? (phase 2 compose)
-3. The two 0.1.0 bugs are fixed rather than copied (floating menus, the narrow list) — agreed?
+   App::ID). — Phase 4's checklist assumes yes.
+2. ~~Unsent drafts in WebKit's localStorage: import or let go?~~ **Built** (compose): imported
+   once at the first start, read-only, from a private copy; WebKit's files untouched.
+3. The 0.1.0 bugs fixed rather than copied (floating menus, the narrow list, the Settings
+   writes: a failure restores only its own setting, one write per setting, the mixed-case
+   signature lookup) — agreed?
 4. The picture fetcher's agent is a bare `Mozilla/5.0` (no app name), redirects ≤ 5, no Referer,
-   no cookies; a tracking pixel is a declared box ≤ 2 px or a hidden picture — enough, or also
-   known tracker hosts?
-5. `--version` now prints libewe's shape (`name` = App::ID, + `toolkit`); nobody reads it.
+   no cookies; a tracking pixel is a box ≤ 3 px (attributes, own style, computed style) or a
+   hidden picture (review finding 7) — enough, or also known tracker hosts (a list: later, not
+   built)?
+5. `--version` prints libewe's shape (`name` = App::ID, `product`, `toolkit`, `version`); only
+   `tests/smoke.sh` reads it, and it passes after the rename.
 6. `ewe-mail-next` and an installed `ewe-mail-app` share `$XDG_CACHE_HOME/ewe-mail/mail.sqlite`
    (the same engine code, so the same schema) — fine for a dev build on a real account, but the
    two would each run watchers.
+7. **New (phase 3)** — the window now closes at once while held sends finish in the background
+   (≤ 130 s, the process lives on without a window); 0.1.0 held the window open. Keep, or hold
+   the window as 0.1.0 did?
+8. **New (phase 3)** — the version at the switch: 0.2.0-beta (find in a message is a feature)?
+9. **New (review)** — release is `panic = "unwind"` (the painter survives a panic in Blitz,
+   a beta); a caught panic still writes one crit line to the journal (libewe's hook). Keep?
+10. **New (review)** — "Always for <sender>" keys on the From address, which can be spoofed
+    (0.1.0 the same). Leave, or key it on the account + a verified sender (DKIM) later?
 
 ## Gotchas
 
@@ -340,22 +515,83 @@ narrower inside cage's output.
 - A `Subscription::run_with` builder returning `impl Stream` must not capture its `&D` (`+ use<>`).
 - rustls 0.23.49 deprecates `ClientConfig::builder()`: the root lock pins 0.23.46 (the Tauri
   build's) so the moved code stays byte-identical and clippy stays clean.
+- **Within one layer iced draws every quad before every image**: the find's marks and the
+  selection over the paper's tiles need a layer of their own (`body/view.rs`), else they lie
+  under the pictures.
+- **iced's text editor and text input report no blur**: the Settings signature sits in a
+  `Leave` widget that watches the focus inside it (and the window's Unfocused); compose commits
+  chips when another field takes the keyboard and on Send. Leaving the Settings page by any
+  route is caught once in `MailApp::update`/`activate` (`after_route`), not per caller.
+- **libewe's textarea counts its padding twice into `min_rows`** (16 px too tall): Settings
+  builds the signature box from iced's text editor directly.
+- **The painter is one per process**: tests that fill its documents evict each other's —
+  `tests/find.rs` and `tests/together.rs` serialise behind a lock (other test binaries are other
+  processes).
+- **Seeding a worktree's `target/`**: `cp -a --reflink=auto` from another worktree's
+  `target/<profile>` (btrfs: instant) reuses every registry/git crate (Blitz/Stylo) — only the
+  workspace members rebuild. Phase 3 seeded `debug` from `mail-find` and `src-tauri/target`
+  from `mail-libewe`.
+- **Blitz asks for pictures and fonts alike** (no `Accept` header; stylesheets say `text/css`):
+  the gate cannot tell a font request from a picture's, so what is fetched is decided from the
+  laid-out DOM (`ElementData::background_images`, `<img>`s), never from what the gate saw asked.
+- **Judge a tracker by computed style, not by its laid-out box**: a `width:100%` picture in a
+  shrinking table cell lays out 0 × 0 with pictures off (the heavy newsletter's three products);
+  `node.layout_style()` + `taffy::CoreStyle::size` gives the declared lengths
+  (`Dimension::into_option`). Stylo's `clone_display` is a trait method the app can't name: use
+  `CoreStyle::box_generation_mode`.
+- **A caught panic still logs**: libewe's panic hook writes the crit journal line before
+  `catch_unwind` returns — `journalctl -t ewe-mail-app -p crit` shows a painter panic even
+  though the window lived.
+- **`panic = "unwind"` rebuilds every release dependency** (a different panic strategy): the
+  first release build after the switch is a cold one (~10+ min for Stylo).
+- **A rare shot flake** (1 of ~30 `html` shots under 3 parallel cages): the conversation
+  header's subject was not drawn (everything else was); 16 reshoots, 4 at a time, never showed
+  it again. Suspect libewe's `ellipsis` or the damage tracking of the patched tiny-skia; look
+  again if it recurs.
 
-## libewe asks (from this port)
+## libewe asks (from this port, for the lead — deduplicated in phase 3)
 
-1. **inline_alert**: actions beside the text (a bar), and a banner whose title and description
-   share a line (`view::alert` builds Mail's own).
-2. **icon_button**: a destructive look (`.is-danger`) and a toggled tint (`.is-starred`) (`icon_btn`).
-3. **virtual_list**: a gap between rows; the hovered index (or a hover look the row can draw) so
+Built app-side for now (libewe stays pinned at `0fa4886`); each would let Mail drop its own copy.
+Several are ewe Settings' and Komble's asks too (their numbers in brackets).
+
+1. **Drops from other apps on Hyprland** (`ewe::transfer::drops`): nothing arrives today, so a
+   file dragged onto a message being written does nothing (Attach works). A fix is in progress
+   on libewe `fix/hyprland-drops`; Mail needs only the pin moved.
+2. **A body view** (the HTML paper): Blitz tiles painted on demand, link boxes, selection and
+   find marks over the tiles, the pointer's press/drag/double/triple/Shift+click — as a libewe
+   widget, shared with ewe Viewer (EPUB, DOCX, Markdown). Today `app/src/body/` (view.rs +
+   worker.rs + text.rs + engine.rs).
+3. **rich_text**: selection + copy (`find/plain.rs` draws phase 1's paragraph itself with the
+   marks behind the words), find marks, and an ellipsis for one-line rich text (lit search words
+   in a row end clipped).
+4. **Blur** for `textarea` / `text_editor` and `text_input` (`on_blur`): the Settings signature
+   is wrapped in a `Leave` widget that watches the focus; compose's chips are made when another
+   field takes the keyboard and on Send.
+5. **textarea**: `min_rows` counts the padding twice (16 px too tall: Settings' signature box is
+   the text editor built directly); grow with the text to a maximum of rows.
+6. **A chips field**: libewe's input frame (`widget::input::Frame`) is crate-private and its
+   Combobox's tags do not wrap (`compose/chips.rs` draws the box: tags + a bare input that wrap,
+   focus-within ring).
+7. **inline_alert**: actions beside the text (a bar), and a banner whose title and description
+   share a line (`view::alert` builds Mail's own). [Settings 6]
+8. **icon_button**: a destructive look (`.is-danger`) and a toggled tint (`.is-starred`)
+   (`view::icon_btn`).
+9. **virtual_list**: a gap between rows; the hovered index (or a hover look the row can draw) so
    a row can show its actions without iced's `hover`; rows of measured height (a list row's
    baseline-grown line).
-4. **rich_text**: an ellipsis for one-line rich text (lit search words); selection + copy.
-5. **side_nav** with free content (accounts as headings with a state, nested items, counts in two
-   looks, a primary action under the brand) and CSS flex-shrink when it is taller than the window.
-6. **image**: a corner radius tiny-skia honours (the paper's tiles).
-7. **A body view**: Blitz tiles + link boxes + (later) selection as a libewe widget, shared with
-   ewe Viewer (EPUB, DOCX, Markdown) — today `app/src/body/`.
-8. **Text**: letter-spacing (tracking) for overlines and the rail's account lines.
+10. **side_nav** with free content (accounts as headings with a state, nested items, counts in
+    two looks, a primary action under the brand) and CSS flex-shrink when it is taller than the
+    window. [Settings 8]
+11. **image**: a corner radius tiny-skia honours (the paper's tiles). [Settings 19]
+12. **Text**: letter-spacing (tracking) for overlines and the rail's account lines.
+13. **Focus**: programmatic focus without a ring until a key is pressed (the reply's text, the
+    find field). [Settings 17]
+14. **switch**: the knob's mark as quiet as the design's; **toast**: hold/pause the timer (shots,
+    hover; the Undo toast). [Settings 15, 19]
+15. **scrollable**: auto-scroll while a drag selects past the edge (body and plain text).
+16. **Layers**: within one layer iced draws every quad before every image, so marks over
+    picture tiles need a layer of their own (`body/view.rs`) — a documented helper or a
+    z-ordered overlay would do.
 
 ## Measured
 
@@ -387,6 +623,133 @@ the same mail without an account (its dev mock is a browser page); WebKit's web 
 Build: the release build from a cold `target/release` 10 min 25 s (`CARGO_BUILD_JOBS=3`, load ~10);
 an app-only change 2 min 33 s (fat LTO). The `fast` profile reuses the spike's seeded build.
 
+## Phase 4: the switch — checklist
+
+The merged app is `ewe-mail-next` beside the Tauri build. The switch makes it **`ewe-mail-app`**
+in the same package (`ewe-mail`), with the same contracts (the inventory above). ewe Settings'
+"Phase 4" (`ewe-settings/docs/SETTINGS-LIBEWE.md`) is the model. In order:
+
+**Before**
+
+1. The owner's go, and the version (0.1.0-beta → **0.2.0-beta**: find in a message is new).
+   Tag the last Tauri commit **`tauri-final`** (0.1.0's reference shots are regenerated from
+   it: `scripts/mock-shots.sh` needs the Svelte page and the dev mock).
+2. The Fable review ran in phase 3 (BLOCK, 3 HIGH) and its ten findings are fixed (the table
+   in "Architecture (phase 3)"): a re-review of the fixes — `body/gate.rs`, `body/prepare.rs`,
+   `body/engine.rs` (`laid_pictures`), `body/worker.rs` (catch_unwind, restart),
+   `mail_core::pictures::sniff`, `clean::cap_depth`, `body::deceptive`, the close hold, the
+   cache modes — before the switch.
+3. libewe's pin moved to the rev that carries `fix/hyprland-drops` (drops onto compose; ask 1),
+   with the `[patch.crates-io] iced_tiny_skia` rev beside it; shots and tests again.
+4. A real pass on a throwaway VM (`ewe-os/run-iso.sh`), never the dev box and never the owner's
+   account: a test account added through ewe Sync (or tests/standin's IMAP/SMTP/Gmail stand-ins
+   on the VM), then read, search, find/select/copy, pictures Show / Always, reply with a
+   signature, attach through the portal, save an attachment, send + Undo, close while a send is
+   held, a `mailto:` from ewe Web, the Mail plugin's rows and notification clicks (`--open`)
+   and its 2-minute `--inbox`, a real 0.1.0 profile with unsent drafts (the import), the window
+   class (dock icon, focus-or-launch, markLaunch). Fix what it finds on a `mail/vm-fixes` branch.
+5. The open questions above (the owner's calls).
+
+**The names**
+
+- `app/Cargo.toml`: package and `[[bin]]` `ewe-mail-next` → **`ewe-mail-app`** (the lib stays
+  `ewe_mail`); `app.rs` `App::ID` `"ewe-mail-next"` → `"ewe-mail-app"` — the Wayland app id =
+  `StartupWMClass=ewe-mail-app` (load-bearing: dock, focus-or-launch, markLaunch), the
+  single-instance bus name (`org.ewe.ewe_mail_app`), the journal tag (`journalctl -t
+  ewe-mail-app -p crit`: libewe logs panics under `App::ID`) and the state folder. `App::NAME`
+  stays **`ewe Mail`**. `--version` then prints `"name":"ewe-mail-app"` (`tests/smoke.sh`'s
+  check passes; only its default path changes to `target/release/ewe-mail-app`).
+- **Drafts**: `$XDG_STATE_HOME/ewe-mail-next/drafts.json` → `$XDG_STATE_HOME/ewe-mail-app/
+  drafts.json` (it follows `App::ID` through `ewe::desktop::app_state`). **The import at first
+  start**: `ewe-mail-app` reads 0.1.0's WebKit localStorage once, read-only, from a private copy
+  (`$XDG_DATA_HOME/io.github.prj786.ewe-mail/`, both WebKit layouts) and marks it done in its
+  own state file whatever it found; WebKit's files are never touched and stay where they are
+  (removing them is not ours to do). A dev box that ran `-next` imports again under the new
+  id — harmless (once).
+- **The shared mail cache**: `$XDG_CACHE_HOME/ewe-mail/mail.sqlite` (WAL) — the same path, the
+  same mail-core code, so the same schema: 0.1.0's cache is read as it is, nothing migrates. It
+  has no schema version: add one in mail-core before the first change to its tables. It stays
+  shared by the window and every `--inbox` (two processes, no cross-process notice: Risks).
+  `open/` (opened attachments) still piles up.
+- The scripts and this file's recipes: `target/*/ewe-mail-next` → `ewe-mail-app`
+  (`scripts/shots.sh`, `shot.sh`, `measure.sh` usage lines).
+
+**The package** (`PKGBUILD`)
+
+- `build()`: `cargo build --release --locked -p ewe-mail-app` from the workspace root — no
+  `npm ci`, no Tauri CLI (the "never bare cargo build" comment goes). Keep `options=(!lto
+  !debug)` (Rust's fat LTO stays in `[profile.release]`). **Build time**: a cold release build
+  is Blitz/Stylo-heavy — 10 min 25 s on this box at 3 jobs (phase 1), the fat-LTO link of the
+  app alone ~5 min under load (phase 3); expect 20–30 min on a 4-core GitHub runner and in
+  makepkg on a laptop. Stylo's build script needs nothing extra; rusqlite is `bundled` (a C
+  compiler: base-devel).
+- `package()`: `install -Dm755 target/release/ewe-mail-app "$pkgdir/usr/bin/ewe-mail-app"`;
+  `packaging/io.github.prj786.ewe-mail.desktop` **unchanged** (`Exec=ewe-mail-app %u`,
+  `MimeType=x-scheme-handler/mailto;`, `Actions=compose` → `--compose`, `StartupWMClass=
+  ewe-mail-app`; the mailto: default and Settings → Default apps keep working by its file
+  name); the SVG; the PNG icons come from `src-tauri/icons/{32,64,128,256}x*.png` today — move
+  them to `packaging/icons/` first and point `scripts/gen-icons.sh` there; LICENSE; the bundled
+  faces' licences move from `src/assets/` to `packaging/licenses/` (libewe compiles Geist (OFL)
+  and its Lucide-drawn icons into the binary: keep shipping `GEIST-LICENSE` and
+  `LUCIDE-LICENSE`).
+- `depends`: drop `webkit2gtk-4.1`, `gtk3`; add `wayland`, `libxkbcommon` (winit opens them with
+  dlopen, as ewe Files and ewe Settings list them) and `fontconfig` (Blitz's system fonts:
+  fontique → yeslogic-fontconfig-sys); keep `python` (the ewe tools), `libsecret`
+  (`secret-tool`), `xdg-utils` (`xdg-open`). The ICU data for dates is compiled in (no `icu`).
+- `makedepends`: `rust cargo git` (libewe is a git dependency) — no `nodejs`, `npm`.
+- `release.yml`: the Arch container's `pacman -S` list loses `nodejs npm webkit2gtk-4.1 gtk3
+  librsvg`; the `_tag`/`pkgver` rewrite and the release asset's name (ewe-repo's
+  `publish.yml` and Komble's `first_party.rs` fetch it by name) stay.
+
+**CI** (`.github/workflows/ci.yml`): no WebKit stack, no Node, no "Tauri npm and Rust versions
+agree" step; from the workspace root `cargo fmt --all --check`, `cargo clippy --workspace
+--all-targets --locked -- -D warnings`, `cargo test --workspace --locked` (the UI tests need no
+display; find's run one at a time behind their own lock), `tests/mail.sh` (mail-core's e2e
+against the stand-ins), `cargo ewe lint` in `app/` (libewe's devkit), `bash -n PKGBUILD` and
+the scripts. `npm test` goes: `tests/mail.test.js`' cases live in `mail_core::text`'s tests,
+`tests/drafts.test.js`' in `app/tests/compose.rs` (store + import). The rust-cache key is the
+root workspace, not `src-tauri`.
+
+**What goes, what stays**
+
+- Goes: `src-tauri/` (and the workspace's `exclude`; the `pub use mail_core::{…}` shims go with
+  it), the Svelte page (`src/`, after moving `src/assets/*-LICENSE`), `index.html`,
+  `package.json`, `package-lock.json`, `vite.config.js`, `svelte.config.js`, `jsconfig.json`,
+  `tests/*.test.js`, `scripts/mock-shots.sh`, `scripts/mock-shot.py`,
+  `scripts/vite.mock.config.js` (0.1.0's references stay in the scratch folders; regenerate
+  from `tauri-final`). `src/lib/devmock.js` lives on as `app/src/demo.rs`.
+- Stays: `crates/mail-core` (+ `tests/e2e.rs`), `app/` (+ `app/demo/`), `packaging/`,
+  `tests/{mail.sh,smoke.sh,standin/}`, `scripts/{shot.sh,shots.sh,side.py,measure.sh,
+  output-size.py,scenes.md,gen-icons.sh}`.
+
+**What ewe and the other apps need: nothing.** Same `/usr/bin/ewe-mail-app`, the same desktop
+entry and icon, app id `ewe-mail-app`, the same flags (`mailto:…`, `--compose`, `--open
+<account> <folder> <id>` handed to the running window; `--inbox [--limit N]`, `--status`,
+`--version` answered before any window — tested in phase 3 with a window running), the same
+cache file, the same ewe.conf keys through `ewe-conf`. Check each caller on the VM:
+
+- **The Mail plugin** (`ewe.mail`, ewe-plugin-mail, vendored in ewe): `--inbox` every 2 min (5
+  on battery) and on its triggers — the same JSON (`mail_core::tools::inbox_json`, the same
+  code); its rows and notification clicks exec `--open`; "Open ewe Mail" =
+  `Shell.launch("io.github.prj786.ewe-mail")`; `manifest.json` (`requires.packages
+  ["ewe-mail"]`, `commands ["ewe-mail-app","notify-send"]`) unchanged.
+- **ewe Sync owns the account**: Mail still has no secret field; Add a mail account / Sign in /
+  Reconnect / Connect Google run `ewe-sync --pane mail|google`; accounts come from `ewe-mail
+  accounts` and `ewe-auth` (the ewe tools, never PATH); passwords from `secret-tool` (SMTP's
+  own entry, else IMAP's). Unchanged.
+- ewe's `PKGBUILD` depends on `ewe-mail` and `phases/20-packages.sh` installs it (unchanged);
+  `warmup.sh` does not pre-read `/usr/bin/ewe-mail-app` (a risk found in phase 0: add it in ewe
+  if the cold start matters); Komble's `first_party.rs` and ewe-repo publish by the release
+  asset's name (unchanged); Shaun's app-name table still does not know ewe Mail.
+
+**Vault** (same change): `03-Components` (ewe Mail: native on libewe, the measured numbers),
+`01-Overview/Roadmap and Status.md` + `Version Ledger.md` (ewe-mail 0.2.0-beta), the Decision
+Index for the intended changes under Known differences (find in a message, links on release,
+tracking pixels never fetched, a failed setting restores only itself, the window closes at once
+while held sends finish), `Troubleshooting Knowledge.md` + `03-Components/libewe.md`'s Build
+guard (quads before images within a layer; iced reports no blur; drops on Hyprland until the
+pin moves), `ewe-facts.json` (ewe-mail's toolkit); `project-map/.vault/vault-check.sh` green.
+
 ## Status
 
 - 2026-12-13: plan written; worktree `.wt/mail-libewe` (`feat/mail-libewe` from main `75f848c`).
@@ -404,3 +767,18 @@ an app-only change 2 min 33 s (fat LTO). The `fast` profile reuses the spike's s
   flows), `cargo ewe lint` green. Next: phase 2 (the split above), then the merge, parity, the
   Fable review (privacy: remote content, tracking, links, attachments), the switch only when the
   owner says.
+- 2026-12-13/14, **phase 2 done** (three slices, each in its own worktree off `5a2cc48`):
+  settings `2592488`, compose `e21fd80`, find `3c395f5` + `96feed4`.
+- 2026-12-14, **phase 3** on `int/mail-phase2`: merges `5510f57` (settings), `8428c49` (compose),
+  `6ca438f` (find: Escape order, subscriptions, scenes, `Cargo.lock` regenerated); `603c06e` one
+  app (compose asks settings for the signature, a typed signature written whenever Settings is
+  left, `view::rule`, libewe's Menu/List looks, `tests/together.rs`). Every scene (53 + the
+  slices' 9 + 3 new) shot in both themes and looked at: pixel-identical to the slices' and phase
+  1's shots, the former placeholders at parity (Known differences, final). The Fable review of
+  `6ca438f` (BLOCK, 3 HIGH) fixed: `5c90f3c`, `bc14e0c`, `d6578c5`, `f4272ff`, `7dc19d6` (the
+  table above); every scene shot again after them: unchanged. `cargo fmt --check`, `clippy
+  --workspace --all-targets -D warnings`, `cargo test --workspace --locked` (mail-core 65 + e2e;
+  app 29 unit + bombs 7, compose 15, find 9, flows 12, privacy 4, settings 12, together 4),
+  `cargo ewe lint`, `cargo check` in `src-tauri` green. Next: the lead's decisions (open
+  questions 1, 3, 4, 7–10), a Fable re-review of the fixes, then Phase 4 only when the owner
+  says.
