@@ -346,14 +346,17 @@ impl Inflight {
         }
     }
 
-    /// Wait until no send is out (at most `limit`); the ones that ended.
-    fn wait(&self, limit: Duration) -> Vec<(String, bool)> {
+    /// Wait until a send ends or none is out (at most `limit`): the ones
+    /// that ended since the last call, and how many are still out.
+    fn wait_any(&self, limit: Duration) -> (Vec<(String, bool)>, usize) {
         let (lock, cv) = &*self.0;
-        let Ok(g) = lock.lock() else { return vec![] };
-        let Ok((mut g, _)) = cv.wait_timeout_while(g, limit, |g| g.0 > 0) else {
-            return vec![];
+        let Ok(g) = lock.lock() else {
+            return (vec![], 0);
         };
-        std::mem::take(&mut g.1)
+        let Ok((mut g, _)) = cv.wait_timeout_while(g, limit, |g| g.0 > 0 && g.1.is_empty()) else {
+            return (vec![], 0);
+        };
+        (std::mem::take(&mut g.1), g.0)
     }
 
     /// Sends out right now.
@@ -1604,13 +1607,31 @@ pub fn closing(app: &mut MailApp) {
             };
             if ok {
                 store::forget(&mut drafts, &h.id);
+                // written at once: a kill before the next send ends must not
+                // leave this one as unsent (sent twice at the next start)
+                if let Some(store) = &store {
+                    store.write(u64::MAX, &drafts);
+                }
             } else {
                 store::keep(&mut drafts, h.compose.saved(now));
             }
         }
-        for (id, ok) in inflight.wait(CLOSE_WAIT) {
-            if ok {
-                store::forget(&mut drafts, &id);
+        let until = std::time::Instant::now() + CLOSE_WAIT;
+        loop {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            let (ended, out) = inflight.wait_any(left);
+            let mut sent = false;
+            for (id, ok) in ended {
+                if ok {
+                    store::forget(&mut drafts, &id);
+                    sent = true;
+                }
+            }
+            if sent && let Some(store) = &store {
+                store.write(u64::MAX, &drafts);
+            }
+            if out == 0 || left.is_zero() {
+                break;
             }
         }
         if let Some(store) = store {

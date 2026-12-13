@@ -2496,8 +2496,11 @@ impl Mail {
         if runnable(&name, &mime) || runs_by_content(&bytes) {
             return Err("That file could run when opened — save it instead.".into());
         }
-        let dir = tools::cache_dir().join("open").join(random_hex());
-        std::fs::create_dir_all(&dir).map_err(|e| format!("The file could not be written: {e}"))?;
+        let open = tools::cache_dir().join("open");
+        let dir = open.join(random_hex());
+        tools::private_dir(&open)
+            .and_then(|_| tools::private_dir(&dir))
+            .map_err(|e| format!("The file could not be written: {e}"))?;
         let path = dir.join(&name);
         write_private(&path, &bytes)?;
         if !tools::spawn_reaped("xdg-open", &[&path.to_string_lossy()]) {

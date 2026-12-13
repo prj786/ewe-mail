@@ -105,6 +105,18 @@ pub async fn run_tool(
         .ok_or_else(|| format!("{name} printed no JSON."))
 }
 
+/// Make `dir` (and what is missing above it) and leave it `0700`: the mail
+/// cache holds bodies and opened attachments, nobody else's to read. An
+/// existing folder (0.1.0 made it `0755`) is narrowed too.
+pub fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+}
+
 /// `$XDG_CACHE_HOME/ewe-mail` (the cache, opened attachments).
 pub fn cache_dir() -> PathBuf {
     std::env::var_os("XDG_CACHE_HOME")

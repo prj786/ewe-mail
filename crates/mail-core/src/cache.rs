@@ -113,9 +113,28 @@ fn e(err: rusqlite::Error) -> String {
 }
 
 impl Cache {
+    /// Open (or make) the cache file: its folder `0700`, the file and its
+    /// WAL and shared-memory files `0600` (bodies are private; 0.1.0 left
+    /// them `0755`/`0644`, narrowed here). SQLite makes `-wal` and `-shm`
+    /// with the database file's own mode.
     pub fn open(path: &Path) -> Result<Cache, String> {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            crate::tools::private_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        for suffix in ["", "-wal", "-shm"] {
+            let mut f = path.as_os_str().to_owned();
+            f.push(suffix);
+            let f = std::path::PathBuf::from(f);
+            if f.exists() {
+                let _ = std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600));
+            }
         }
         let conn = Connection::open(path).map_err(e)?;
         Cache::init(conn)
@@ -650,6 +669,37 @@ impl Cache {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_cache_folder_and_files_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("ewe-mail-cache-mode-{}", std::process::id()));
+        let dir = root.join("ewe-mail");
+        // 0.1.0 left them open to everyone
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let file = dir.join("mail.sqlite");
+        std::fs::write(&file, b"").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        let c = Cache::open(&file).unwrap();
+        drop(c);
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&file), 0o600);
+        for side in ["mail.sqlite-wal", "mail.sqlite-shm"] {
+            let f = dir.join(side);
+            if f.exists() {
+                assert_eq!(mode(&f), 0o600, "{side}");
+            }
+        }
+        // an existing 0644 file is narrowed on the next open
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        drop(Cache::open(&file).unwrap());
+        assert_eq!(mode(&file), 0o600);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     use super::*;
 
     fn row(account: &str, folder: &str, thread: &str, date: i64) -> Row {

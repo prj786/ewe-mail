@@ -615,6 +615,78 @@ fn closing_the_window_sends_what_waits_for_undo() {
     );
 }
 
+/// The demo, and at each `send` what the drafts file says at that moment.
+struct Spy {
+    demo: ewe_mail::demo::Demo,
+    file: PathBuf,
+    seen: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl mail_core::api::Backend for Spy {
+    fn invoke(&self, cmd: &str, args: Value) -> mail_core::api::Answer {
+        if cmd == "send"
+            && let Ok(mut s) = self.seen.lock()
+        {
+            s.push(std::fs::read_to_string(&self.file).unwrap_or_default());
+        }
+        self.demo.invoke(cmd, args)
+    }
+}
+
+/// Review finding 9: while the close is held, each message that went is
+/// out of the drafts file before the next send starts — a kill mid-way must
+/// not leave a sent message as unsent (sent twice at the next start).
+#[test]
+fn closing_writes_the_drafts_file_after_each_send() {
+    let core = core();
+    let dir = scratch("close-hold");
+    let store = Store::at(dir.join("state"), None);
+    let mut run = Runner::new();
+    let (mut a, demo) = started(Params::default(), &mut run, &core);
+    a.compose.store = Some(store.clone());
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    a.api = Some(mail_core::api::Api::new(Spy {
+        demo: demo.clone(),
+        file: store.file(),
+        seen: seen.clone(),
+    }));
+    for text in ["Alpha one", "Bravo two", "Charlie three"] {
+        run.send(&mut a, &core, c(Msg::New));
+        run.send(&mut a, &core, to(Which::To, "nino@example.org,"));
+        run.send(&mut a, &core, typed(text));
+        run.send(&mut a, &core, c(Msg::Send));
+    }
+    run.settle(&mut a, &core, Duration::from_millis(200));
+    assert_eq!(a.compose.outbox.len(), 3, "all three wait out Undo");
+    ewe_mail::compose::closing(&mut a);
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 3);
+    // the file as each send began: the ones before it already gone
+    let order: Vec<&str> = sends(&demo)
+        .iter()
+        .map(|d| d["text"].as_str().unwrap())
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|t| {
+            if t.starts_with("Alpha") {
+                "Alpha one"
+            } else if t.starts_with("Bravo") {
+                "Bravo two"
+            } else {
+                "Charlie three"
+            }
+        })
+        .collect();
+    for (i, file) in seen.iter().enumerate() {
+        for gone in &order[..i] {
+            assert!(!file.contains(gone), "{gone} still in the file at send {i}");
+        }
+    }
+    let last = std::fs::read_to_string(store.file()).unwrap();
+    assert!(order.iter().all(|t| !last.contains(t)), "none left");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // ── drafts on disk ──────────────────────────────────────────────────────
 
 #[test]
