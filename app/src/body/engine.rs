@@ -286,6 +286,12 @@ impl Live {
         })
     }
 
+    /// Let the CPU renderer go (its canvas and buffers: a few MB at a
+    /// tile's size) between batches of tiles; the next batch makes it again.
+    pub fn rest(&mut self) {
+        self.renderer = None;
+    }
+
     /// What the gate did and what to fetch once pictures are allowed.
     pub fn done(&self, ms: f64) -> Piece {
         let log = self.gate.log();

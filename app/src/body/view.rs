@@ -6,9 +6,10 @@
 //! says which part of the document is in view, so the tiles there are
 //! painted and the ones far away can go.
 //!
-//! The paper is always light (mail assumes white), so its marks are the
-//! brand scale's, the same in both themes: the find's matches `ewellow-200`,
-//! the current one ringed in `accent`, the selection `ewellow-300`.
+//! The paper is light in both themes (its paper and ink are `neutral-0` and
+//! `neutral-900`), so its marks come from the brand scale, the same in both:
+//! the find's matches `ewellow-600`, the current one ringed in `ewellow-700`,
+//! the selection `ewellow-400` — see-through, over the tiles.
 
 use ewe::iced::advanced::image::{Image, Renderer as _};
 use ewe::iced::advanced::layout::{self, Layout};
@@ -22,8 +23,12 @@ use ewe::iced::{
 use super::text::Rect;
 use super::{Body, MARGIN_CSS, TILE_CSS};
 
-/// How much of a mark's colour covers the ink under it.
-const MARK_ALPHA: f32 = 0.6;
+/// How much of a mark's colour covers what is under it: a saturated colour
+/// thinly, so the mark reads and its ink stays dark (≈ 6:1 on the mark; a
+/// pale colour thickly washes the ink out to ≈ 2.5:1).
+const MARK_ALPHA: f32 = 0.35;
+/// The selection, lighter than a match.
+const SELECT_ALPHA: f32 = 0.3;
 /// How far the pointer moves, pressed on a link, before it selects instead.
 const DRAG_SLOP: f32 = 4.0;
 
@@ -169,12 +174,18 @@ impl<M> Widget<M, ewe::Theme, ewe::Renderer> for Paper<'_, M> {
         }
         let t = theme.tokens();
         let c = &t.color;
-        let fill = |r: &mut ewe::Renderer, rect: &Rect, colour: ewe::theme::Rgba, ring: bool| {
+        let fill = |r: &mut ewe::Renderer,
+                    rect: &Rect,
+                    colour: ewe::theme::Rgba,
+                    alpha: f32,
+                    ring: bool| {
+            // a ring goes around the word, not over its letters
+            let out = if ring { t.shape.border_2 } else { 0.0 };
             let q = Rectangle {
-                x: b.x + rect.x,
-                y: b.y + rect.y,
-                width: rect.w,
-                height: rect.h,
+                x: b.x + rect.x - out,
+                y: b.y + rect.y - out,
+                width: rect.w + 2.0 * out,
+                height: rect.h + 2.0 * out,
             };
             if !q.intersects(viewport) {
                 return;
@@ -184,7 +195,7 @@ impl<M> Widget<M, ewe::Theme, ewe::Renderer> for Paper<'_, M> {
                     bounds: q,
                     border: if ring {
                         Border {
-                            color: ewe::theme::color(c.accent),
+                            color: ewe::theme::color(c.ewellow_700),
                             width: t.shape.border_2,
                             radius: t.shape.slight.into(),
                         }
@@ -193,18 +204,28 @@ impl<M> Widget<M, ewe::Theme, ewe::Renderer> for Paper<'_, M> {
                     },
                     ..Default::default()
                 },
-                Background::Color(ewe::theme::color(colour.with_alpha(MARK_ALPHA))),
+                Background::Color(ewe::theme::color(colour.with_alpha(alpha))),
             );
         };
-        for (i, m) in self.marks.found.iter().enumerate() {
-            let ring = self.marks.current == Some(i);
-            for rect in m {
-                fill(renderer, rect, c.ewellow_200, ring);
+        if self.marks.found.is_empty() && self.body.selection.is_empty() {
+            return;
+        }
+        // a layer of their own: within one layer iced draws quads before
+        // images, so the marks would be under the tiles
+        let Some(clip) = b.intersection(viewport) else {
+            return;
+        };
+        renderer.with_layer(clip, |renderer| {
+            for (i, m) in self.marks.found.iter().enumerate() {
+                let ring = self.marks.current == Some(i);
+                for rect in m {
+                    fill(renderer, rect, c.ewellow_600, MARK_ALPHA, ring);
+                }
             }
-        }
-        for rect in &self.body.selection {
-            fill(renderer, rect, c.ewellow_300, false);
-        }
+            for rect in &self.body.selection {
+                fill(renderer, rect, c.ewellow_400, SELECT_ALPHA, false);
+            }
+        });
     }
 
     fn update(

@@ -131,6 +131,8 @@ pub fn step(scene: &str) -> Option<Step> {
         "find-html" => open("t-wool", Some(Step::Find("omalo".into()))),
         "find-none" => open("t-wool", Some(Step::Find("zzzz".into()))),
         "find-plain" => open("t-long", Some(Step::Find("corner".into()))),
+        // the first match below the fold: scrolled to, its tiles painted
+        "find-scroll" => open("t-wool", Some(Step::Find("unsubscribe".into()))),
         "select-html" => open(
             "t-order",
             Some(Step::SelectText("Chikhirtma".into(), "6.50".into())),

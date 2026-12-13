@@ -269,6 +269,7 @@ fn handle(cmd: Cmd, docs: &mut Docs) {
             first.sort_unstable();
             first.dedup();
             let tiles: Vec<_> = first.into_iter().filter_map(|i| d.live.tile(i)).collect();
+            d.live.rest();
             if cancel.is_set() || out.send(Piece::Tiles(tiles)).is_err() {
                 return;
             }
@@ -281,7 +282,9 @@ fn handle(cmd: Cmd, docs: &mut Docs) {
         } => {
             let piece = match docs.get(generation) {
                 Some(d) => {
-                    Piece::Tiles(indices.into_iter().filter_map(|i| d.live.tile(i)).collect())
+                    let t = indices.into_iter().filter_map(|i| d.live.tile(i)).collect();
+                    d.live.rest();
+                    Piece::Tiles(t)
                 }
                 None => Piece::Gone,
             };

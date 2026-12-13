@@ -258,7 +258,16 @@ impl<M> Widget<M, ewe::Theme, ewe::Renderer> for Plain<'_, M> {
                     rect: Rectangle,
                     fill: ewe::theme::Rgba,
                     ring: Option<ewe::theme::Rgba>| {
-            let q = rect + at;
+            // a ring goes around the word, not over its letters
+            let out = if ring.is_some() {
+                t.shape.border_2
+            } else {
+                0.0
+            };
+            let q = Rectangle::new(
+                Point::new(rect.x + at.x - out, rect.y + at.y - out),
+                Size::new(rect.width + 2.0 * out, rect.height + 2.0 * out),
+            );
             if q.intersects(viewport) {
                 r.fill_quad(
                     renderer::Quad {
