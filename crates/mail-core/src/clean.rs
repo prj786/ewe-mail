@@ -144,7 +144,260 @@ pub fn names_remote(html: &str) -> bool {
     l.contains("@import")
 }
 
+/// The deepest an element may nest in a mail before it is cleaned: deeper
+/// start tags (and their end tags) are dropped, their content kept one level
+/// up. The HTML parser's scope checks walk the open elements on every tag,
+/// so 10 000 nested `<div>`s took seconds; real mail nests a few dozen.
+pub const MAX_DEPTH: usize = 200;
+
+/// Elements that never nest: no end tag (void), or closed by the parser
+/// when a sibling or a block starts (`p`, the document's own).
+const FLAT: &[&str] = &[
+    "area", "base", "basefont", "bgsound", "br", "col", "embed", "frame", "hr", "img", "input",
+    "keygen", "link", "meta", "param", "source", "track", "wbr", "p", "html", "head", "body",
+    "image",
+];
+/// Whose text runs to their end tag, tags and all.
+const RAW: &[&str] = &[
+    "script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript",
+];
+/// A `</x>` of most elements is ignored past one of these (the parser's
+/// "special" elements); a start of one of the table's or a list's parts
+/// closes the open one of its kind no further than its table or list.
+const SPECIAL: &[&str] = &[
+    "address",
+    "applet",
+    "article",
+    "aside",
+    "blockquote",
+    "button",
+    "caption",
+    "center",
+    "colgroup",
+    "dd",
+    "details",
+    "dir",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "frameset",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "hgroup",
+    "li",
+    "listing",
+    "main",
+    "marquee",
+    "menu",
+    "nav",
+    "object",
+    "ol",
+    "pre",
+    "section",
+    "select",
+    "summary",
+    "table",
+    "tbody",
+    "td",
+    "template",
+    "tfoot",
+    "th",
+    "thead",
+    "tr",
+    "ul",
+];
+const BLOCK_ENDS: &[&str] = &[
+    "address",
+    "article",
+    "aside",
+    "blockquote",
+    "button",
+    "center",
+    "details",
+    "dialog",
+    "dir",
+    "div",
+    "dl",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "header",
+    "hgroup",
+    "listing",
+    "main",
+    "menu",
+    "nav",
+    "ol",
+    "pre",
+    "section",
+    "summary",
+    "ul",
+    "table",
+    "tbody",
+    "thead",
+    "tfoot",
+    "tr",
+    "td",
+    "th",
+    "li",
+    "dd",
+    "dt",
+    "form",
+    "select",
+    "caption",
+];
+const SCOPE: &[&str] = &[
+    "applet", "caption", "html", "table", "td", "th", "marquee", "object", "template",
+];
+
+/// Hold a raw mail's nesting to [`MAX_DEPTH`] before the parser sees it —
+/// one pass, at most `MAX_DEPTH` steps per tag. The open elements are kept
+/// as the parser would keep them, roughly: an end tag closes through what
+/// was left open above its element (but not past a table or a cell, or for
+/// most tags a block), a cell, row or list item closes the one before it;
+/// what the parser would ignore is ignored here too. A mail that never goes
+/// deeper than the limit comes back unchanged.
+pub fn cap_depth(html: &str) -> std::borrow::Cow<'_, str> {
+    let b = html.as_bytes();
+    let mut out = String::new();
+    let mut copied = 0; // html[..copied] is in `out` or was dropped
+    let mut open: Vec<String> = Vec::new();
+    let mut dropped: HashMap<String, usize> = HashMap::new();
+    let mut changed = false;
+    let mut i = 0;
+    let name_end = |from: usize| {
+        let mut j = from;
+        while j < b.len() && !(b[j].is_ascii_whitespace() || b[j] == b'>' || b[j] == b'/') {
+            j += 1;
+        }
+        j
+    };
+    while let Some(n) = html[i..].find('<') {
+        let lt = i + n;
+        let rest = &b[lt..];
+        if rest.starts_with(b"<!--") {
+            i = html[lt + 4..]
+                .find("-->")
+                .map_or(b.len(), |e| lt + 4 + e + 3);
+            continue;
+        }
+        let closing = rest.get(1) == Some(&b'/');
+        let first = rest.get(1 + usize::from(closing)).copied().unwrap_or(0);
+        if !first.is_ascii_alphabetic() {
+            // a doctype, a processing instruction, a '<' in text
+            i = lt + 1;
+            continue;
+        }
+        let name_at = lt + 1 + usize::from(closing);
+        let ne = name_end(name_at);
+        let name = html[name_at..ne].to_ascii_lowercase();
+        // the tag's end: '>' outside a quoted attribute value
+        let mut j = ne;
+        let mut quote = 0u8;
+        let mut after_eq = false;
+        while j < b.len() {
+            let c = b[j];
+            if quote != 0 {
+                if c == quote {
+                    quote = 0;
+                }
+            } else if c == b'>' {
+                break;
+            } else if after_eq && (c == b'"' || c == b'\'') {
+                quote = c;
+            }
+            if !c.is_ascii_whitespace() {
+                after_eq = c == b'=';
+            }
+            j += 1;
+        }
+        let end = (j + 1).min(b.len());
+        i = end;
+        let n = name.as_str();
+        if closing {
+            if let Some(d) = dropped.get_mut(n).filter(|d| **d > 0) {
+                *d -= 1;
+                out.push_str(&html[copied..lt]);
+                copied = end;
+                changed = true;
+                continue;
+            }
+            // the open element it closes, if the parser would close one
+            let at = open.iter().rposition(|o| o == n);
+            let stop = open.iter().rposition(|o| {
+                o != n
+                    && (SCOPE.contains(&o.as_str())
+                        || !BLOCK_ENDS.contains(&n) && SPECIAL.contains(&o.as_str()))
+            });
+            if let Some(at) = at {
+                if stop.is_none_or(|s| s < at) {
+                    open.truncate(at);
+                }
+            }
+            continue;
+        }
+        if RAW.contains(&n) {
+            let close = format!("</{n}");
+            let lower_rest = html[end..].to_ascii_lowercase();
+            i = lower_rest.find(&close).map_or(b.len(), |e| end + e);
+            continue;
+        }
+        if FLAT.contains(&n) {
+            continue;
+        }
+        // a part of a table or a list closes the open one of its kind
+        let kin: &[&str] = match n {
+            "td" | "th" => &["td", "th"],
+            "tr" => &["tr"],
+            "tbody" | "thead" | "tfoot" => &["tbody", "thead", "tfoot"],
+            "li" => &["li"],
+            "dt" | "dd" => &["dt", "dd"],
+            "option" => &["option"],
+            _ => &[],
+        };
+        if !kin.is_empty() {
+            let bound: &[&str] = match n {
+                "li" => &["ul", "ol", "menu", "table", "td", "th"],
+                "dt" | "dd" => &["dl", "table", "td", "th"],
+                "option" => &["select", "optgroup"],
+                _ => &["table"],
+            };
+            let at = open
+                .iter()
+                .rposition(|o| kin.contains(&o.as_str()) || bound.contains(&o.as_str()));
+            if let Some(at) = at.filter(|at| kin.contains(&open[*at].as_str())) {
+                open.truncate(at);
+            }
+        }
+        if open.len() >= MAX_DEPTH {
+            *dropped.entry(name).or_default() += 1;
+            out.push_str(&html[copied..lt]);
+            copied = end;
+            changed = true;
+        } else {
+            open.push(name);
+        }
+    }
+    if !changed {
+        return std::borrow::Cow::Borrowed(html);
+    }
+    out.push_str(&html[copied..]);
+    std::borrow::Cow::Owned(out)
+}
+
 pub fn clean(html: &str, cids: &HashMap<String, String>) -> Cleaned {
+    let html = &*cap_depth(html);
     let with_cids = inline_cids(&lift_head_styles(html), cids);
     let out = builder().clean(&with_cids).to_string();
     let remote = names_remote(&out);
@@ -171,6 +424,57 @@ pub fn snippet(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nesting_beyond_the_limit_is_dropped_before_the_parser_and_quickly() {
+        for (open, close) in [
+            ("<div>", "</div>"),
+            ("<table><tr><td>", "</td></tr></table>"),
+            ("<span style=\"display:inline-block\">", "</span>"),
+            ("<b>", "</b>"),
+            ("<ul><li>", "</li></ul>"),
+        ] {
+            let n = 10_000;
+            let raw = format!("{}deep{}", open.repeat(n), close.repeat(n));
+            let t = std::time::Instant::now();
+            let capped = cap_depth(&raw);
+            assert!(
+                t.elapsed() < std::time::Duration::from_millis(500),
+                "{open}"
+            );
+            let opens = capped.matches(open.split('>').next().unwrap()).count();
+            assert!(opens <= MAX_DEPTH, "{open}: {opens} left");
+            assert!(capped.contains("deep"));
+            let t = std::time::Instant::now();
+            let c = clean(&raw, &HashMap::new());
+            // a debug build: the release one is many times faster
+            eprintln!("clean of {n} × {open}: {:?}", t.elapsed());
+            assert!(
+                t.elapsed() < std::time::Duration::from_secs(2),
+                "{open}: {:?}",
+                t.elapsed()
+            );
+            assert!(c.html.contains("deep"));
+        }
+        // end tags that close nothing can't hide depth (`</b>` with no <b>)
+        let raw = format!("{}x", "<div></b>".repeat(10_000));
+        assert!(cap_depth(&raw).matches("<div>").count() <= MAX_DEPTH);
+        // a table of cells left open, rows, lists: not nesting at all
+        let raw = format!("<table>{}</table>", "<tr><td>a<td>b".repeat(5_000));
+        assert!(matches!(cap_depth(&raw), std::borrow::Cow::Borrowed(_)));
+        let raw = format!(
+            "<ul>{}</ul><p>{}",
+            "<li>x".repeat(5_000),
+            "<p>y".repeat(5_000)
+        );
+        assert!(matches!(cap_depth(&raw), std::borrow::Cow::Borrowed(_)));
+        // tags left open inside closed blocks are closed with them
+        let raw = format!("{}x", "<div><font><b>a</div>".repeat(5_000));
+        assert!(matches!(cap_depth(&raw), std::borrow::Cow::Borrowed(_)));
+        // ordinary mail is untouched
+        let mail = r#"<html><head><style>p>b{x:1}</style></head><body><div class="a"><p>Hi <b>there</b><br><img src="x" alt="a>b"></div><!-- <div> --></body></html>"#;
+        assert_eq!(cap_depth(mail), mail);
+    }
 
     fn c(html: &str) -> Cleaned {
         clean(html, &HashMap::new())
