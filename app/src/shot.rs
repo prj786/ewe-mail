@@ -75,6 +75,10 @@ pub fn params(scene: &str) -> Params {
         "folders-loading" => p.slow = Some("folders".into()),
         "inbox-empty" => p.no_rows = true,
         "thread-loading" => p.slow = Some("thread".into()),
+        // Settings' account states (no 0.1.0 reference: looked at by hand)
+        "settings-scope" => p.scene = "scope".into(),
+        "settings-auth" => p.work_state = Some(("auth".into(), String::new())),
+        "settings-nosync" => p.no_sync = true,
         _ => {}
     }
     p
@@ -121,7 +125,7 @@ pub fn step(scene: &str) -> Option<Step> {
             "t-dinner",
             Some(Step::Reply("103".into(), compose::Mode::Forward)),
         ),
-        "settings" => Some(Step::Settings),
+        "settings" | "settings-scope" | "settings-auth" | "settings-nosync" => Some(Step::Settings),
         // measuring: a heavy newsletter (not in the reference set)
         "heavy" => Some(Step::Open(key(W, "Newsletters", "w-heavy"), None)),
         "heavy-pictures" => Some(Step::Open(
