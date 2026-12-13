@@ -541,7 +541,7 @@ fn message<'a>(app: &'a MailApp, m: &'a Mail, expanded: bool, last: bool) -> Ele
     if open_details {
         col = col.push(details(app, m));
     }
-    let hidden = m.html.is_some() && m.remote && !app.pictures_allowed(m);
+    let hidden = m.html.is_some() && app.asks_for_pictures(m) && !app.pictures_allowed(m);
     if hidden {
         let acts = row![
             button("Show")

@@ -451,15 +451,27 @@ impl MailApp {
         self.rows.iter().find(|r| r.key == o.key)
     }
 
-    /// May this message load its pictures from the web?
+    /// May this message load its pictures from the web? Only when the person
+    /// said so: Show, Always for its sender, or "Always show pictures". Never
+    /// because the body looked as if it had none — `m.remote` is a text scan
+    /// (`clean::names_remote`) that CSS escapes, a space before the URL or a
+    /// line continuation slip past; what a body really asks for is what the
+    /// painter's gate saw wanted ([`Self::asks_for_pictures`]).
     pub fn pictures_allowed(&self, m: &Mail) -> bool {
-        !m.remote
-            || self.settings.remote_images == "always"
+        self.settings.remote_images == "always"
             || m.trusted
             || self
                 .trusted
                 .contains(&mail_core::text::email_key(&m.from.email))
             || self.shown.contains(&m.id)
+    }
+
+    /// Does this message ask for pictures from the web (the "Pictures are
+    /// hidden" bar)? The engine's scan says so early; the painter's gate says
+    /// so for sure once the body is laid out (every web picture and CSS
+    /// background it wanted, trackers and fonts left out).
+    pub fn asks_for_pictures(&self, m: &Mail) -> bool {
+        m.remote || self.bodies.get(&m.id).is_some_and(|b| !b.wanted.is_empty())
     }
 
     /// Is this message shown in full (the newest and the unread ones are).
