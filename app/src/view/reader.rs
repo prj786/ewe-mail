@@ -741,7 +741,7 @@ fn conversation<'a>(app: &'a MailApp, one_pane: bool) -> Element<'a, Message> {
             .align_x(Alignment::Center)
             .width(Length::Fill);
         if let Some(d) = app.compose.draft.as_ref().filter(|d| d.inline) {
-            col = col.push(container(compose::view(d)).width(Length::Fixed(width)));
+            col = col.push(container(compose::view(app, d)).width(Length::Fixed(width)));
         } else if let Some(newest) = msgs.last() {
             let can = !app.senders().is_empty();
             let id = newest.id.clone();
@@ -801,22 +801,30 @@ pub fn view(app: &MailApp, one_pane: bool) -> Element<'_, Message> {
     let t = ewe::theme::tokens();
     let s = &t.size;
     if let Some(d) = app.compose.draft.as_ref().filter(|d| !d.inline) {
-        return compose::view(d);
+        return compose::view(app, d);
     }
     if app.open.is_some() {
         return conversation(app, one_pane);
     }
     let can = !app.senders().is_empty();
-    container(
+    let mut empty = column![
         empty_state("mail-open", "Choose a conversation")
             .description("Or write a new message. The keys: j and k move, Enter opens, c writes.")
             .action(
                 button("New message")
                     .icon("pencil-line")
                     .on_press_maybe(can.then_some(Message::Compose(compose::Msg::New))),
-            ),
-    )
-    .padding(s.space_md)
-    .center(Length::Fill)
-    .into()
+            )
+    ]
+    .spacing(s.space_s)
+    .align_x(Alignment::Center)
+    .width(Length::Fill);
+    // the unsent drafts under it (compose)
+    if let Some(d) = compose::drafts_list(app) {
+        empty = empty.push(d);
+    }
+    container(empty)
+        .padding(s.space_md)
+        .center(Length::Fill)
+        .into()
 }

@@ -26,6 +26,12 @@ pub enum Step {
     ScrollEnd,
     Hover(String),
     Compose,
+    /// A new, empty message with this typed in To (compose-suggest).
+    ComposeTyped(String),
+    /// The page's `view=compose`: a message to Nino being written.
+    ComposeNino,
+    /// Two unsent drafts kept from before (`drafts`, `keepdrafts`).
+    Drafts,
     Reply(String, compose::Mode),
     Settings,
     Mark(String, Mark),
@@ -108,7 +114,9 @@ pub fn step(scene: &str) -> Option<Step> {
         "georgian" => open("t-mariam", None),
         "link-plain" => open("t-gh", None),
         "toast-archived" => Some(Step::Archive(gmail("t-dinner"))),
-        "compose" => Some(Step::Compose),
+        "compose" => Some(Step::ComposeNino),
+        "compose-suggest" => Some(Step::ComposeTyped("ni".into())),
+        "drafts" => Some(Step::Drafts),
         "reply" => open(
             "t-dinner",
             Some(Step::Reply("103".into(), compose::Mode::Reply)),
@@ -159,6 +167,68 @@ pub fn run(app: &mut MailApp, core: &Core, step: Step) -> Task<Message> {
             Task::none()
         }
         Step::Compose => Task::done(Message::Compose(compose::Msg::New)),
+        Step::ComposeNino => {
+            // devmock.js: startCompose({ to: [NINO], subject: "Saturday", text })
+            let ask = mail_core::launch::Launch::Compose {
+                to: vec!["Nino Abashidze <nino@example.org>".into()],
+                cc: vec![],
+                bcc: vec![],
+                subject: "Saturday".into(),
+                body: "Nino,\n\nAre you around on Saturday? Dato has the boat from nine.\n\n"
+                    .into(),
+            };
+            Task::done(Message::Compose(compose::Msg::Launch(ask)))
+        }
+        Step::ComposeTyped(q) => {
+            let new = Task::done(Message::Compose(compose::Msg::New));
+            let typed = Task::done(Message::Compose(compose::Msg::Field(
+                compose::Which::To,
+                compose::FieldMsg::Input(q.as_str().into()),
+            )));
+            new.chain(typed)
+        }
+        Step::Drafts => {
+            // scenes.md: d-shot-1 (10:05 today) and d-shot-2 (18:40 yesterday)
+            let person = |n: &str, e: &str| mail_core::types::Person {
+                name: n.into(),
+                email: e.into(),
+            };
+            let draft =
+                |id: &str, account: &str, to, subject: &str, text: &str, saved| compose::Saved {
+                    id: id.into(),
+                    mode: compose::Mode::New,
+                    account: account.into(),
+                    to: vec![to],
+                    cc: vec![],
+                    bcc: vec![],
+                    subject: subject.into(),
+                    text: text.into(),
+                    reply: None,
+                    forward: false,
+                    attachments: vec![],
+                    saved,
+                };
+            const MIN: i64 = 60_000;
+            app.compose.drafts = vec![
+                draft(
+                    "d-shot-1",
+                    G,
+                    person("Nino Abashidze", "nino@example.org"),
+                    "Saturday",
+                    "Nino,\n\nAre you around on Saturday? Dato has the boat from nine.\n\n",
+                    crate::demo::NOW - 25 * MIN,
+                ),
+                draft(
+                    "d-shot-2",
+                    W,
+                    person("Salome Kiknadze", "salome@lomidze.studio"),
+                    "Studio key",
+                    "Salome, I left the key with Giorgi.\n\nAna",
+                    crate::demo::NOW - (15 * 60 + 50) * MIN,
+                ),
+            ];
+            Task::none()
+        }
         Step::Reply(id, mode) => Task::done(Message::Compose(compose::Msg::Reply(id, mode))),
         Step::Settings => Task::done(Message::ToggleSettings),
         Step::Mark(key, m) => Task::done(Message::MarkRow(key, m)),

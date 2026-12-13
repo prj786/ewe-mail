@@ -559,7 +559,8 @@ impl MailApp {
             |api| async move { api.settings().await },
             Message::Settings,
         );
-        Task::batch([accounts, settings])
+        let drafts = self.update_compose(compose::Msg::Load);
+        Task::batch([accounts, settings, drafts])
     }
 
     fn accounts_in(&mut self, seq: u64, r: Result<Accounts, String>) -> Task<Message> {
@@ -708,6 +709,7 @@ impl MailApp {
         if self.sel.account == account && self.sel.folder == folder && self.route == Route::Mail {
             return self.load_rows(false);
         }
+        let kept = self.update_compose(compose::Msg::Park);
         self.sel = Sel { account, folder };
         self.route = Route::Mail;
         self.rows.clear();
@@ -715,7 +717,7 @@ impl MailApp {
         self.list_ready = false;
         self.hilite = None;
         self.close_thread();
-        self.load_rows(false)
+        Task::batch([kept, self.load_rows(false)])
     }
 
     // ── the reading pane ────────────────────────────────────────────────
@@ -747,6 +749,7 @@ impl MailApp {
                 })
             });
         let Some(row) = row else { return Task::none() };
+        let kept = self.update_compose(compose::Msg::Park);
         self.stop_bodies();
         self.open_seq += 1;
         let seq = self.open_seq;
@@ -764,11 +767,12 @@ impl MailApp {
         self.details.clear();
         self.menu = None;
         let (a, f, t) = (row.account, row.folder, row.thread);
-        ask(
+        let read = ask(
             &self.api,
             move |api| async move { api.thread(&a, &f, &t).await },
             move |r| Message::Opened(seq, r),
-        )
+        );
+        Task::batch([kept, read])
     }
 
     fn opened(&mut self, seq: u64, r: Result<Vec<Mail>, String>) -> Task<Message> {
@@ -1204,23 +1208,7 @@ impl MailApp {
     }
 
     fn update_compose(&mut self, m: compose::Msg) -> Task<Message> {
-        let senders = !self.senders().is_empty();
-        if let compose::Msg::Launch(_) | compose::Msg::New = m {
-            if !senders && !self.accounts.is_empty() {
-                self.say(
-                    "No account can send right now.",
-                    ewe::theme::Tone::Warning,
-                    None,
-                );
-                return Task::none();
-            }
-            self.route = Route::Mail;
-            if !self.compose.inline() {
-                self.close_thread();
-            }
-        }
-        self.compose.update(m);
-        Task::none()
+        compose::update(self, m)
     }
 
     // ── a launch ────────────────────────────────────────────────────────
@@ -1330,7 +1318,7 @@ impl MailApp {
                 if self.menu.is_some() {
                     self.menu = None;
                 } else if self.compose.is_open() {
-                    self.compose.update(compose::Msg::Close);
+                    return self.update_compose(compose::Msg::Escape);
                 } else if self.open.is_some() {
                     self.close_thread();
                 } else if self.route == Route::Settings {
@@ -1506,8 +1494,9 @@ impl App for MailApp {
             Message::Select(account, folder) => self.select(account, folder),
             Message::OpenLaunched(account, folder, thread) => {
                 // asked from outside (a notification, the plugin's row): the
-                // message wins over a new one being written, which stays
-                // (phase 2: as a draft)
+                // message wins over a new one being written, which stays as
+                // a draft
+                let kept = self.update_compose(compose::Msg::ParkAny);
                 let sel = if self.sel.account.as_deref() != Some(account.as_str())
                     || self.sel.folder != folder
                 {
@@ -1515,9 +1504,8 @@ impl App for MailApp {
                 } else {
                     Task::none()
                 };
-                self.compose.update(compose::Msg::Close);
                 let key = format!("{account}|{folder}|{thread}");
-                Task::batch([sel, self.open_row(&key)])
+                Task::batch([kept, sel, self.open_row(&key)])
             }
             Message::Query(q) => {
                 self.query = q.0;
@@ -1802,6 +1790,7 @@ impl App for MailApp {
             }),
         ];
         subs.push(crate::keys::subscription());
+        subs.push(compose::subscription(self));
         Subscription::batch(subs)
     }
 
@@ -1814,6 +1803,12 @@ impl App for MailApp {
         } else {
             Task::none()
         }
+    }
+
+    fn window_closed(&mut self, _core: &Core, _window: Window) -> Task<Message> {
+        // a message held for Undo goes before the process does
+        compose::closing(self);
+        Task::none()
     }
 
     fn window_opened(&mut self, _core: &Core, window: &Window) -> Task<Message> {

@@ -593,6 +593,95 @@ impl Demo {
                 }
             }
             "open_sync" => Ok(json!({ "ok": true })),
+            // writing (devmock.js' `send`, `attach_pick`, `attach_dropped`)
+            "send" => {
+                let d = args.get("draft").cloned().unwrap_or(Value::Null);
+                let ds = |k: &str| d.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+                let people = |k: &str| -> Vec<Person> {
+                    serde_json::from_value(d.get(k).cloned().unwrap_or(Value::Null))
+                        .unwrap_or_default()
+                };
+                let a = account_of(&st, &ds("account"))?;
+                if !a.can_send {
+                    return Err(format!("{} can’t send right now.", a.email));
+                }
+                if ds("text")
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|w| w.eq_ignore_ascii_case("fail"))
+                {
+                    return Err("The server refused the message: too many recipients.".into());
+                }
+                let sent =
+                    folder_for(&st, &a.id, "sent").ok_or_else(|| "No Sent folder.".to_string())?;
+                let me = person(&a.name, &a.email);
+                let mut thread = format!("s-{}", st.seq);
+                let mut inbox = None;
+                if let Some(r) = d.get("reply").filter(|r| !r.is_null()) {
+                    let rs = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+                    let orig = st
+                        .store
+                        .iter()
+                        .find(|x| {
+                            x.m.account == rs("account")
+                                && x.m.folder == rs("folder")
+                                && x.m.id == rs("id")
+                        })
+                        .map(|x| x.m.clone());
+                    if let Some(o) = orig
+                        && !d.get("forward").and_then(Value::as_bool).unwrap_or(false)
+                    {
+                        thread = o.thread.clone();
+                        inbox = Some(o.folder.clone());
+                    }
+                }
+                let (cc, bcc) = (people("cc"), people("bcc"));
+                let m = msg(
+                    &mut st,
+                    &a.id,
+                    &sent.id,
+                    &thread,
+                    me,
+                    people("to"),
+                    0,
+                    &ds("subject"),
+                    &ds("text"),
+                    |m| {
+                        m.cc = cc;
+                        m.bcc = bcc;
+                    },
+                );
+                st.store.push(Stored { m: m.clone() });
+                // Gmail shows the reply in the conversation itself
+                if let Some(f) = inbox.clone().filter(|_| a.kind == "gmail") {
+                    st.seq += 1;
+                    let mut copy = m;
+                    copy.id = st.seq.to_string();
+                    copy.folder = f;
+                    st.store.push(Stored { m: copy });
+                }
+                recount(&mut st);
+                self.changed(&a.id, &sent.id);
+                if let Some(f) = inbox {
+                    self.changed(&a.id, &f);
+                }
+                Ok(json!({ "ok": true }))
+            }
+            "attach_offer" | "attach_dropped" => {
+                let files: Vec<Value> = strings(args, "paths")
+                    .into_iter()
+                    .map(|p| {
+                        let name = p.rsplit('/').next().unwrap_or("").to_string();
+                        let size = match name.as_str() {
+                            "sketch-v3.pdf" => 1_240_000,
+                            "garden.jpg" => 2_410_000,
+                            _ => 512_000,
+                        };
+                        st.seq += 1;
+                        json!({ "token": format!("tok-{}", st.seq), "name": name, "size": size })
+                    })
+                    .collect();
+                Ok(Value::Array(files))
+            }
             _ => Err(format!("demo: no such command {cmd}")),
         }
     }

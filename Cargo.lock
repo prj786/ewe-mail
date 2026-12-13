@@ -1574,6 +1574,7 @@ dependencies = [
  "jiff",
  "libewe",
  "mail-core",
+ "rusqlite",
  "serde",
  "serde_json",
  "tokio",

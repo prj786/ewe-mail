@@ -447,6 +447,34 @@ impl Mail {
             "suggest" => {
                 Ok(serde_json::to_value(self.suggest(&s(&args, "prefix"))).unwrap_or(Value::Null))
             }
+            // writing (phase 2, compose): the Tauri build's `send`; the files
+            // ewe's picker gave (`attach_pick` there: the picker ran in Rust,
+            // here the window runs it and hands the paths over); the files
+            // the window system dropped on the window (the libewe app's
+            // transfer worker saw the drop: they are recorded, then offered)
+            "send" => {
+                let draft: crate::types::Draft =
+                    serde_json::from_value(args.get("draft").cloned().unwrap_or(Value::Null))
+                        .map_err(|_| "The message could not be read.".to_string())?;
+                self.send(&draft).await?;
+                Ok(json!({ "ok": true }))
+            }
+            "attach_offer" | "attach_dropped" => {
+                let paths: Vec<std::path::PathBuf> = list(&args, "paths")
+                    .into_iter()
+                    .map(std::path::PathBuf::from)
+                    .filter(|p| p.is_absolute())
+                    .collect();
+                if cmd == "attach_offer" {
+                    return Ok(Value::Array(self.offer(&paths)));
+                }
+                self.dropped(&paths);
+                let names: Vec<String> = paths
+                    .iter()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .collect();
+                Ok(Value::Array(self.attach_dropped(&names)))
+            }
             "trust_sender" => {
                 self.trust_sender(&s(&args, "email"))?;
                 Ok(json!({ "ok": true }))
