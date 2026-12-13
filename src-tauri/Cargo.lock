@@ -1174,7 +1174,7 @@ dependencies = [
 
 [[package]]
 name = "ewe-mail-app"
-version = "0.1.0-beta"
+version = "0.1.1-beta"
 dependencies = [
  "ammonia",
  "async-imap",
