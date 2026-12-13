@@ -13,3 +13,6 @@ pkg/
 
 # Python bytecode (the test stand-ins)
 __pycache__/
+
+# the native workspace (crates/mail-core + app/): cargo's output
+/target/
