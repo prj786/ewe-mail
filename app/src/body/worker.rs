@@ -70,11 +70,12 @@ pub fn paint(job: Job, cancel: Cancel) -> impl Stream<Item = Piece> + Send + 'st
 /// first frame): the first mail opened then paints in ~20 ms, not ~50.
 pub fn warm() {
     let job = Job {
-        html: "<!doctype html><html><body style=\"font-family:system-ui,sans-serif\"><p>ewe <b>Mail</b> <i>warm</i></p></body></html>".into(),
+        body: "<p>ewe <b>Mail</b> <i>warm</i></p>".into(),
+        paper: super::prepare::Paper::from_tokens(),
+        show: false,
         css_width: 64.0,
         scale: 1.0,
         pictures: Default::default(),
-        fonts: Default::default(),
         tile_css: 16.0,
         first_css: 16.0,
     };

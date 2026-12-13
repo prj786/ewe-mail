@@ -1135,20 +1135,16 @@ impl MailApp {
                 }
                 crate::trace::mark("body-done");
                 // done: pictures allowed and not fetched yet → fetch them
-                let msg = self
+                let allowed = self
                     .open
                     .as_ref()
                     .and_then(|o| o.messages.iter().find(|m| m.id == id))
-                    .cloned();
-                let Some(msg) = msg else { return Task::none() };
-                let Some(html) = msg.html.clone() else {
+                    .is_some_and(|m| self.pictures_allowed(m));
+                let Some(b) = self.bodies.get_mut(&id) else {
                     return Task::none();
                 };
-                let allowed = self.pictures_allowed(&msg);
-                let paper = self.paper.clone();
-                let b = self.bodies.get_mut(&id).expect("just read");
                 if allowed && b.pictures.is_none() && !b.fetching {
-                    let urls = body::to_fetch(b, &html, &paper);
+                    let urls = b.wanted.clone();
                     b.fetching = true;
                     let key = id.clone();
                     return ask(
@@ -1472,7 +1468,7 @@ impl App for MailApp {
                 }),
                 |api| match api {
                     Some(api) => Message::Started(api),
-                    None => Message::Accounts(1, Err("The mail cache could not be opened.".into())),
+                    None => Message::Accounts(0, Err("The mail cache could not be opened.".into())),
                 },
             ));
         }

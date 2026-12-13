@@ -10,7 +10,6 @@
 //! for every message (the system-font scan and an emoji face load once, not
 //! per message: ~25 ms + ~140 ms).
 
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -72,7 +71,7 @@ pub fn link_at(links: &[LinkBox], x: f32, y: f32) -> Option<&str> {
 
 /// What a paint sends, in order: the layout, the tiles (in one or more
 /// batches, top first), then what the gate did.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum Piece {
     Laid {
         css_height: f32,
@@ -81,24 +80,56 @@ pub enum Piece {
     },
     Tiles(Vec<Tile>),
     Done {
+        /// The web pictures this body would show once allowed: its `<img>`s
+        /// and what the gate saw asked for (CSS backgrounds) — trackers and
+        /// fonts never.
+        fetch: Vec<String>,
         log: Log,
         ms: f64,
         truncated: bool,
     },
 }
 
+impl std::fmt::Debug for Piece {
+    // the links and the pictures' URLs are the mail's: counts only
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Piece::Laid {
+                css_height,
+                links,
+                ms,
+            } => write!(f, "Laid({css_height}, {} links, {ms:.1} ms)", links.len()),
+            Piece::Tiles(t) => write!(f, "Tiles({})", t.len()),
+            Piece::Done {
+                fetch,
+                log,
+                ms,
+                truncated,
+            } => {
+                write!(
+                    f,
+                    "Done({} to fetch, {log:?}, {ms:.1} ms, truncated {truncated})",
+                    fetch.len()
+                )
+            }
+        }
+    }
+}
+
 /// One paint of one body.
 #[derive(Clone)]
 pub struct Job {
-    /// The paper document (`prepare`).
-    pub html: String,
+    /// The cleaned body (the engine's `clean.rs` ran); the painter puts it
+    /// on paper (`prepare`), on its own thread.
+    pub body: String,
+    pub paper: super::prepare::Paper,
+    /// The web pictures keep their URLs (allowed and fetched).
+    pub show: bool,
     pub css_width: f32,
     /// The window's scale: tiles are painted in physical pixels.
     pub scale: f32,
     /// The fetched web pictures (empty while pictures are off).
     pub pictures: Pictures,
-    /// `@font-face` URLs: refused.
-    pub fonts: HashSet<String>,
     /// CSS px per tile.
     pub tile_css: f32,
     /// Send the tiles covering this much first (the first screen).
@@ -108,7 +139,8 @@ pub struct Job {
 impl std::fmt::Debug for Job {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Job")
-            .field("html", &self.html.len())
+            .field("body", &self.body.len())
+            .field("show", &self.show)
             .field("css_width", &self.css_width)
             .field("scale", &self.scale)
             .field("pictures", &self.pictures)
@@ -125,13 +157,14 @@ thread_local! {
 /// the paint stops there.
 pub fn paint(job: &Job, mut send: impl FnMut(Piece) -> bool) {
     let t0 = Instant::now();
-    let gate = Arc::new(Gate::new(job.pictures.clone(), job.fonts.clone()));
+    let prepared = super::prepare::prepare(&job.body, &job.paper, job.show);
+    let gate = Arc::new(Gate::new(job.pictures.clone(), prepared.fonts.clone()));
     let scale = job.scale.max(0.5);
     let pw = (job.css_width * scale).round().max(1.0) as u32;
     let view_h = (job.tile_css * scale).round().max(1.0) as u32;
 
     let mut doc = HtmlDocument::from_html(
-        &job.html,
+        &prepared.html,
         DocumentConfig {
             // mail is paper in both themes: the document is always light
             viewport: Some(Viewport::new(pw, view_h, scale, ColorScheme::Light)),
@@ -197,8 +230,17 @@ pub fn paint(job: &Job, mut send: impl FnMut(Piece) -> bool) {
         return;
     }
     let truncated = top < css_height;
+    let log = gate.log();
+    let mut fetch = prepared.pictures.clone();
+    for w in &log.wanted {
+        if !fetch.contains(w) && !prepared.trackers.contains(w) && !prepared.fonts.contains(w) {
+            fetch.push(w.clone());
+        }
+    }
+    fetch.retain(|u| mail_core::pictures::fetchable(u) && !prepared.trackers.contains(u));
     send(Piece::Done {
-        log: gate.log(),
+        fetch,
+        log,
         ms: t0.elapsed().as_secs_f64() * 1000.0,
         truncated,
     });

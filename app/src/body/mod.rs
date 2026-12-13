@@ -67,7 +67,9 @@ pub struct Body {
     pub pictures: Option<Pictures>,
     /// Asked of the fetcher and not answered yet.
     pub fetching: bool,
-    /// What the last finished paint's gate saw wanted (pictures to fetch).
+    /// The web pictures the last paint found (`<img>`s and the gate's
+    /// asked-for backgrounds; trackers and fonts never): what is fetched once
+    /// pictures are allowed.
     pub wanted: Vec<String>,
     pub truncated: bool,
     cancel: Cancel,
@@ -124,9 +126,10 @@ impl Body {
         self.show = want.show;
         self.fresh.clear();
         self.fresh_links.clear();
-        let prepared = prepare::prepare(html, paper, want.show && self.pictures.is_some());
         let job = engine::Job {
-            html: prepared.html,
+            body: html.to_string(),
+            paper: paper.clone(),
+            show: want.show && self.pictures.is_some(),
             css_width: want.width,
             scale: want.scale,
             pictures: if want.show {
@@ -134,7 +137,6 @@ impl Body {
             } else {
                 Pictures::default()
             },
-            fonts: prepared.fonts,
             tile_css: TILE_CSS,
             first_css: TILE_CSS,
         };
@@ -188,12 +190,18 @@ impl Body {
                 }
                 false
             }
-            Piece::Done { log, ms, truncated } => {
+            Piece::Done {
+                fetch,
+                log,
+                ms,
+                truncated,
+            } => {
+                let _ = log;
                 self.tiles.append(&mut self.fresh);
                 self.stage = Stage::Ready;
                 self.total_ms = ms;
                 self.truncated = truncated;
-                self.wanted = log.wanted;
+                self.wanted = fetch;
                 true
             }
         }
@@ -237,18 +245,4 @@ pub fn view<'a, M: Clone + 'a>(
         .on_press(on_press)
         .interaction(interaction)
         .into()
-}
-
-/// The URLs a painted body still wants from the web (its gate's list, the
-/// trackers taken out) — what [`mail_core::api::Api::pictures`] is asked for.
-pub fn to_fetch(body: &Body, html: &str, paper: &prepare::Paper) -> Vec<String> {
-    let p = prepare::prepare(html, paper, false);
-    let mut out = p.pictures;
-    for w in &body.wanted {
-        if !out.contains(w) && !p.trackers.contains(w) && !p.fonts.contains(w) {
-            out.push(w.clone());
-        }
-    }
-    out.retain(|u| mail_core::pictures::fetchable(u) && !p.trackers.contains(u));
-    out
 }

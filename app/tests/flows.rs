@@ -24,8 +24,11 @@ fn the_start_reads_and_writes_nothing() {
     let (a, demo) = started(Params::default(), &mut run, &core);
     assert_eq!(a.boot, Boot::Ready);
     let names = demo.names();
+    // boot asks both at once (the page's Promise.all): either may arrive first
+    let mut first: Vec<&str> = names[..2].iter().map(String::as_str).collect();
+    first.sort();
     assert_eq!(
-        &names[..2],
+        first,
         ["accounts", "settings"],
         "boot: the accounts and the settings, together"
     );
