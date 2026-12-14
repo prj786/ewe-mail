@@ -100,6 +100,23 @@ pub enum Why {
     /// The painter failed on it (a panic in Blitz, caught): not tried again
     /// while the window lives.
     Broke,
+    /// Laying it out (or painting it) took longer than the painter may
+    /// spend on one body ([`super::worker::SLOW`]): given up on, not tried
+    /// again while the window lives.
+    Slow,
+}
+
+/// Hold the next layout this long before it starts (the tests: a body too
+/// slow to lay out, without spending the time on a real one).
+static STALL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Make the next layout take at least `d` (the tests only).
+#[doc(hidden)]
+pub fn stall_next_layout(d: std::time::Duration) {
+    STALL_MS.store(
+        d.as_millis().min(u128::from(u64::MAX)) as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
 }
 
 /// What a paint sends, in order: the layout, the first screen's tiles, then
@@ -226,6 +243,10 @@ impl Live {
     /// not parsed at all: `(None, Piece::Failed(Why::TooBig))`.
     pub fn lay_out(job: &Job) -> (Option<Live>, Piece) {
         let t0 = Instant::now();
+        let stall = STALL_MS.swap(0, std::sync::atomic::Ordering::Relaxed);
+        if stall > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(stall));
+        }
         if job.body.len() > MAX_BODY_BYTES {
             return (None, Piece::Failed(Why::TooBig));
         }

@@ -573,6 +573,7 @@ fn message<'a>(app: &'a MailApp, m: &'a Mail, expanded: bool, last: bool) -> Ele
         let desc = match why {
             body::Why::TooBig => "This message is too large to show as it was designed.",
             body::Why::Broke => "This message couldn’t be shown as it was designed.",
+            body::Why::Slow => "This message took too long to show as it was designed.",
         };
         col = col.push(
             container(super::alert(

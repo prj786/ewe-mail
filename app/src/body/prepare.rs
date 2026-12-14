@@ -29,7 +29,10 @@
 //! **Bombs** ([`tame`]): an element nested deeper than [`MAX_DEPTH`] loses
 //! its tag (its content stays, one level up), so no layout recursion can run
 //! the painter's stack out; the elements are counted so a body of more than
-//! [`MAX_ELEMENTS`] is shown as its text instead of laid out.
+//! [`MAX_ELEMENTS`] is shown as its text instead of laid out; its `<style>`s
+//! keep at most [`MAX_STYLE_BYTES`] and [`MAX_RULES`] together (whole rules,
+//! the rest dropped: Stylo's matching grows with rules × elements — 200 000
+//! rules over 5 000 `<div>`s took 37.8 s).
 
 use std::collections::HashSet;
 
@@ -72,6 +75,16 @@ pub const MAX_DEPTH: usize = 200;
 /// runs in one paragraph overflowed Parley's style table.
 pub const MAX_ELEMENTS: usize = 25_000;
 
+/// The most bytes of CSS a body's `<style>` elements keep together; past
+/// it their rules are dropped (whole rules, the body stays). A newsletter's
+/// stylesheet is a few to a few dozen KB.
+pub const MAX_STYLE_BYTES: usize = 512 << 10;
+
+/// The most CSS rules (every `{…}` block, an at-rule's own included) a
+/// body's `<style>` elements keep together. A heavy newsletter has a few
+/// hundred; 4 000 class rules over 20 000 elements lay out in ~0.6 s.
+pub const MAX_RULES: usize = 4_000;
+
 /// The document and what it asks of the web.
 #[derive(Clone, Default, PartialEq)]
 pub struct Prepared {
@@ -80,6 +93,8 @@ pub struct Prepared {
     pub elements: usize,
     /// Tags dropped for nesting deeper than [`MAX_DEPTH`].
     pub flattened: usize,
+    /// Bytes of `<style>` dropped past [`MAX_STYLE_BYTES`] / [`MAX_RULES`].
+    pub css_dropped: usize,
     /// The web pictures to fetch once the person allows them (trackers left
     /// out), in document order, each once.
     pub pictures: Vec<String>,
@@ -96,6 +111,7 @@ impl std::fmt::Debug for Prepared {
             .field("html", &self.html.len())
             .field("elements", &self.elements)
             .field("flattened", &self.flattened)
+            .field("css_dropped", &self.css_dropped)
             .field("pictures", &self.pictures.len())
             .field("fonts", &self.fonts.len())
             .field("trackers", &self.trackers.len())
@@ -113,6 +129,7 @@ pub fn prepare(cleaned: &str, paper: &Paper, show: bool) -> Prepared {
         fonts: font_urls(&tamed.html),
         elements: tamed.elements,
         flattened: tamed.flattened,
+        css_dropped: tamed.css_dropped,
         ..Prepared::default()
     };
     let body = pictures(&tamed.html, show, &mut out);
@@ -314,13 +331,16 @@ fn hidden(tag: &str) -> String {
     }
 }
 
-/// A body with its nesting held to [`MAX_DEPTH`].
+/// A body with its nesting held to [`MAX_DEPTH`] and its stylesheets to
+/// [`MAX_STYLE_BYTES`] / [`MAX_RULES`].
 pub struct Tamed {
     pub html: String,
     /// Elements seen (start tags).
     pub elements: usize,
     /// Tags dropped for nesting too deep.
     pub flattened: usize,
+    /// Bytes of `<style>` content dropped.
+    pub css_dropped: usize,
 }
 
 const VOID: &[&str] = &[
@@ -341,15 +361,21 @@ const RAW: &[&str] = &[
 ];
 
 /// Drop the tags nested deeper than [`MAX_DEPTH`] (their content stays, one
-/// level up) and count the elements. Reads the engine's serialised HTML
-/// (`clean`'s: `<` in text is `&lt;`, attribute values quoted, end tags in
-/// order); anything else is copied as it is.
+/// level up), count the elements and hold the `<style>`s to their budget
+/// ([`cap_css`]). Reads the engine's serialised HTML (`clean`'s: `<` in text
+/// is `&lt;`, attribute values quoted, end tags in order); anything else is
+/// copied as it is.
 pub fn tame(html: &str) -> Tamed {
     let b = html.as_bytes();
     let mut out = String::with_capacity(html.len());
     let mut kept: Vec<bool> = Vec::new();
     let mut depth = 0usize;
     let (mut elements, mut flattened) = (0usize, 0usize);
+    let mut css = CssLeft {
+        bytes: MAX_STYLE_BYTES,
+        rules: MAX_RULES,
+    };
+    let mut css_dropped = 0usize;
     let mut i = 0;
     while i < b.len() {
         let Some(lt) = html[i..].find('<').map(|n| i + n) else {
@@ -411,13 +437,20 @@ pub fn tame(html: &str) -> Tamed {
         }
         elements += 1;
         if RAW.contains(&name.as_str()) {
-            // its text up to its end tag, as it is
-            let lower = html[i..].to_ascii_lowercase();
-            let close = format!("</{name}");
-            let stop = lower.find(&close).map_or(html.len(), |n| i + n);
+            // its text up to its end tag, as it is (a stylesheet within
+            // what the body's stylesheets may keep)
+            let stop = end_tag(html, i, &name);
             let stop_end = html[stop..].find('>').map_or(html.len(), |n| stop + n + 1);
             out.push_str(tag);
-            out.push_str(&html[i..stop_end]);
+            let content = &html[i..stop];
+            if name == "style" {
+                let kept = cap_css(content, &mut css);
+                css_dropped += content.len() - kept.len();
+                out.push_str(kept);
+            } else {
+                out.push_str(content);
+            }
+            out.push_str(&html[stop..stop_end]);
             i = stop_end;
             continue;
         }
@@ -438,7 +471,99 @@ pub fn tame(html: &str) -> Tamed {
         html: out,
         elements,
         flattened,
+        css_dropped,
     }
+}
+
+/// Where the end tag `</name` of a raw-text element starting at `from` is
+/// (ASCII case ignored), or the end of `html`. No lower-cased copy of the
+/// rest: a body of many `<style>`s stays one pass.
+fn end_tag(html: &str, from: usize, name: &str) -> usize {
+    let b = html.as_bytes();
+    let mut i = from;
+    while let Some(n) = html[i..].find("</") {
+        let at = i + n;
+        let after = at + 2;
+        if b.get(after..after + name.len())
+            .is_some_and(|t| t.eq_ignore_ascii_case(name.as_bytes()))
+        {
+            return at;
+        }
+        i = after;
+    }
+    html.len()
+}
+
+/// What the body's stylesheets may still keep.
+struct CssLeft {
+    bytes: usize,
+    rules: usize,
+}
+
+/// `css` cut after its last whole top-level item (a rule, an at-rule's
+/// block or its statement) that fits what is `left`, which it then spends.
+/// A rule is every `{` outside comments and strings, so the rules inside an
+/// `@media` count too. All of it when it all fits.
+fn cap_css<'a>(css: &'a str, left: &mut CssLeft) -> &'a str {
+    let b = css.as_bytes();
+    let (mut depth, mut rules) = (0usize, 0usize);
+    // the end of the last whole item that fits, and its rules
+    let (mut keep, mut keep_rules) = (0usize, 0usize);
+    let fits = |end: usize, rules: usize| end <= left.bytes && rules <= left.rules;
+    let mut i = 0;
+    let mut whole = true;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'/' && b.get(i + 1) == Some(&b'*') {
+            i = css[i + 2..].find("*/").map_or(b.len(), |n| i + 2 + n + 2);
+            continue;
+        }
+        if c == b'"' || c == b'\'' {
+            // a string ends at its quote or, unclosed, at a newline (as
+            // CSS reads it: an unmatched quote hides no rules from the count)
+            i += 1;
+            while i < b.len() && b[i] != c && !matches!(b[i], b'\n' | b'\r' | 0x0c) {
+                i += if b[i] == b'\\' { 2 } else { 1 };
+            }
+            i += 1;
+            continue;
+        }
+        if c == b'\\' {
+            i += 2;
+            continue;
+        }
+        let end = match c {
+            b'{' => {
+                depth += 1;
+                rules += 1;
+                None
+            }
+            b'}' if depth > 0 => {
+                depth -= 1;
+                (depth == 0).then_some(i + 1)
+            }
+            b';' if depth == 0 => Some(i + 1),
+            _ => None,
+        };
+        if let Some(end) = end {
+            if !fits(end, rules) {
+                whole = false;
+                break;
+            }
+            (keep, keep_rules) = (end, rules);
+        }
+        if i >= left.bytes || rules > left.rules {
+            whole = false;
+            break;
+        }
+        i += 1;
+    }
+    if whole && fits(b.len(), rules) {
+        (keep, keep_rules) = (b.len(), rules);
+    }
+    left.bytes -= keep;
+    left.rules -= keep_rules;
+    &css[..keep]
 }
 
 /// The web URLs named in `@font-face` rules.
@@ -554,6 +679,55 @@ mod tests {
         let mail = r#"<div class="x"><p>Hi <b>there</b><br>you</p><!-- c --></div>"#;
         assert_eq!(tame(mail).html, mail);
         assert_eq!(tame(mail).elements, 4);
+    }
+
+    #[test]
+    fn stylesheets_keep_whole_rules_up_to_the_budget() {
+        // ordinary CSS: untouched, comments, strings and @media included
+        let css = "/* { */ p{color:red} a[title='}{']{x:1}\n@media (max-width:600px){.a{b:c}.d{e:f}}@import url(x.css);";
+        let t = tame(&format!("<style>{css}</style><p>x</p>"));
+        assert_eq!(t.html, format!("<style>{css}</style><p>x</p>"));
+        assert_eq!(t.css_dropped, 0);
+
+        // the review's: 200 000 rules (4 MB) — cut to MAX_RULES whole rules,
+        // the body kept, a second <style> gets nothing
+        let rules: String = (0..200_000)
+            .map(|i| format!("div.c{i}{{color:red}}"))
+            .collect();
+        let t = tame(&format!(
+            "<style>{rules}</style><style>p{{x:1}}</style><div class=\"c1\">kept</div>"
+        ));
+        let kept = t.html.matches("{color:red}").count();
+        assert_eq!(kept, MAX_RULES);
+        assert!(
+            t.html
+                .contains("<style></style><div class=\"c1\">kept</div>")
+        );
+        assert_eq!(t.html.matches('{').count(), MAX_RULES, "whole rules only");
+        assert!(t.css_dropped > 3 << 20);
+
+        // by bytes: a few huge rules stop at MAX_STYLE_BYTES
+        let big = format!("p{{content:\"{}\"}}", "x".repeat(200 << 10));
+        let t = tame(&format!("<style>{big}{big}{big}{big}</style>"));
+        assert_eq!(t.html.matches("content").count(), 2);
+        assert!(t.html.len() <= MAX_STYLE_BYTES + 64);
+
+        // an unclosed quote or comment hides no rules from the count
+        let t = tame(&format!("<style>a{{content:'}}\n{rules}</style>"));
+        assert!(t.html.matches('{').count() <= MAX_RULES);
+        // an @media holding too many rules goes whole
+        let t = tame(&format!("<style>p{{x:1}}@media all{{{rules}}}</style>"));
+        assert_eq!(t.html, "<style>p{x:1}</style>");
+        // many small stylesheets share one budget (and stay one pass)
+        let many = "<style>b{x:1}</style>".repeat(10_000);
+        let t = tame(&many);
+        assert_eq!(t.html.matches("{x:1}").count(), MAX_RULES);
+        assert_eq!(t.elements, 10_000);
+        assert!(
+            tame("<STYLE>a{}</Style ><p>x</p>")
+                .html
+                .ends_with("<p>x</p>")
+        );
     }
 
     #[test]

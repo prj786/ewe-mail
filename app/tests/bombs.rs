@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use common::*;
 use ewe::iced::futures::StreamExt;
 use ewe_mail::Message;
-use ewe_mail::body::engine::{Job, MAX_TILES, Piece, Why};
-use ewe_mail::body::prepare::Paper;
+use ewe_mail::body::engine::{self, Job, MAX_TILES, Piece, Why};
+use ewe_mail::body::prepare::{self, MAX_RULES, Paper};
 use ewe_mail::body::worker::{self, Cancel};
 use ewe_mail::body::{Stage, TILE_CSS};
 use ewe_mail::demo::Params;
@@ -331,4 +331,137 @@ fn an_svg_whose_picture_hides_behind_a_prefix_stays_blank() {
     };
     assert_eq!(log.refused, vec![u]);
     assert!(log.answered.is_empty());
+}
+
+/// Re-review 2 (MED): a 4 MB `<style>` of 200 000 rules over 5 000 `<div>`s
+/// held the painter 37.8 s (the queue — a Forget, the next message —
+/// waited behind it). Its stylesheet keeps MAX_RULES whole rules now; the
+/// body is laid out, its text and its first rules kept.
+#[test]
+fn two_hundred_thousand_css_rules_are_cut_to_the_budget() {
+    let _one = serial();
+    let rules: String = (0..200_000)
+        .map(|i| format!("div.c{i}{{color:red}}"))
+        .collect();
+    let divs: String = (0..5_000)
+        .map(|i| format!("<div class=\"c{i}\">x</div>"))
+        .collect();
+    let body = cleaned(&format!("<style>{rules}</style>{divs}"));
+    let p = prepare::prepare(&body, &job(String::new(), false).paper, false);
+    assert!(p.css_dropped > 3 << 20, "{p:?}");
+    // the page's own stylesheet's rules aside
+    assert!(p.html.matches("{color:red}").count() == MAX_RULES);
+    let t = Instant::now();
+    let pieces = paint(body);
+    assert!(
+        matches!(ended(&pieces), Piece::Done { .. }),
+        "{:?}",
+        ended(&pieces)
+    );
+    eprintln!("200 000 rules × 5 000 divs: {:?}", t.elapsed());
+    assert!(t.elapsed() < worker::SLOW, "{:?}", t.elapsed());
+}
+
+/// Re-review 2 (MED), the backstop: a layout that runs past the limit is
+/// given up on — its asker answered `Failed(Slow)` at once, the queue (a
+/// Forget, the next body) handed to a fresh painter while the slow thread
+/// runs on; when it ends, nothing it made arrives anywhere.
+#[test]
+fn a_layout_past_the_limit_is_given_up_on_and_the_queue_moves_on() {
+    let _one = serial();
+    let was = worker::set_slow_limit(Duration::from_millis(300));
+    let stall = Duration::from_secs(3);
+    engine::stall_next_layout(stall);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let t = Instant::now();
+    let (slow, after) = rt.block_on(async {
+        let slow_gen = worker::next_generation();
+        let slow = worker::paint(
+            job("<p>slow</p>".into(), false),
+            slow_gen,
+            Cancel::default(),
+        );
+        // queued behind it
+        worker::forget(slow_gen + 1_000_000);
+        let after = worker::paint(
+            job("<p>after</p>".into(), false),
+            worker::next_generation(),
+            Cancel::default(),
+        );
+        let slow = tokio::time::timeout(Duration::from_secs(30), slow.collect::<Vec<_>>())
+            .await
+            .expect("answered");
+        let after = tokio::time::timeout(Duration::from_secs(30), after.collect::<Vec<_>>())
+            .await
+            .expect("answered");
+        (slow, after)
+    });
+    let waited = t.elapsed();
+    assert!(
+        matches!(slow.as_slice(), [Piece::Failed(Why::Slow)]),
+        "{slow:?}"
+    );
+    assert!(matches!(ended(&after), Piece::Done { .. }), "{after:?}");
+    assert!(
+        waited < stall,
+        "the queue waited for the slow layout: {waited:?}"
+    );
+    assert_eq!(worker::stuck(), 1);
+    // the slow thread ends by itself, and what it laid out lands nowhere:
+    // the fresh painter keeps only the body painted after
+    let t = Instant::now();
+    while worker::stuck() > 0 {
+        assert!(t.elapsed() < Duration::from_secs(60), "still stuck");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(rt.block_on(worker::kept()), 1);
+    worker::set_slow_limit(was);
+    // the painter is as before
+    assert!(matches!(
+        ended(&paint("<p>and on</p>".into())),
+        Piece::Done { .. }
+    ));
+}
+
+/// The window: a body given up on is shown as its text with a note, and is
+/// never laid out again.
+#[test]
+fn the_window_shows_a_body_too_slow_to_lay_out_as_its_text() {
+    let _one = serial();
+    let core = core();
+    let mut run = Runner::new();
+    let (mut a, _demo) = started(Params::default(), &mut run, &core);
+    run.send(&mut a, &core, Message::Open(gmail("t-gh")));
+    run.run(&mut a, &core, SOON, |a| {
+        a.open.as_ref().is_some_and(|o| !o.loading)
+    });
+    {
+        let o = a.open.as_mut().unwrap();
+        let m = o.messages.last_mut().unwrap();
+        m.html = Some("<p>slow</p>".into());
+        m.text = "slow".into();
+        m.id = "992".into();
+    }
+    let was = worker::set_slow_limit(Duration::from_millis(300));
+    engine::stall_next_layout(Duration::from_secs(2));
+    let t = a.paint_bodies();
+    run.push(t);
+    run.run(&mut a, &core, SOON, |a| {
+        a.bodies.get("992").is_some_and(|b| b.failed.is_some())
+    });
+    worker::set_slow_limit(was);
+    assert_eq!(a.bodies["992"].failed, Some(Why::Slow));
+    let m = a.open.as_ref().unwrap().messages.last().unwrap().clone();
+    assert!(!a.shows_html(&m), "its text is shown");
+    run.push(a.paint_bodies());
+    run.settle(&mut a, &core, Duration::from_millis(200));
+    assert_eq!(a.bodies["992"].failed, Some(Why::Slow));
+    let t = Instant::now();
+    while worker::stuck() > 0 {
+        assert!(t.elapsed() < Duration::from_secs(60), "still stuck");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }

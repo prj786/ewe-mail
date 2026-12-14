@@ -12,21 +12,25 @@
 //! newer one. Questions queue in order; a drag or a find that a newer one of
 //! the same document already replaces is skipped (its asker hears nothing).
 //!
-//! **Nothing a body does can take the window down.** The thread has a
-//! [`STACK`] of its own (Blitz's layout recurses per nesting level; prepare
-//! also flattens what nests deeper than `MAX_DEPTH`), every command runs
-//! under `catch_unwind` (the release profile unwinds: `Cargo.toml`), and a
-//! command that panicked answers `Failed` — that body is shown as its text,
-//! never laid out again — after which the thread hands its queue to a fresh
-//! painter (a fresh font context) and ends. A painter that is gone for any
-//! other reason is started again by the next command.
-
+//! **Nothing a body does can take the window down, or hold the painter.**
+//! The thread has a [`STACK`] of its own (Blitz's layout recurses per
+//! nesting level; prepare also flattens what nests deeper than
+//! `MAX_DEPTH`), every command runs under `catch_unwind` (the release
+//! profile unwinds: `Cargo.toml`), and a command that panicked answers
+//! `Failed` — that body is shown as its text, never laid out again — after
+//! which the thread hands the queue to a fresh painter (a fresh font
+//! context) and ends. A command still running after [`SLOW`] (Blitz cannot
+//! be stopped inside a layout) is given up on by a watchdog: its asker is
+//! answered `Failed(Slow)` (the body shown as its text), and the queue goes
+//! to a fresh painter at once. The slow thread runs on to its end unseen —
+//! its answers go nowhere (the watchdog took them: [`Reply`]), and it ends
+//! without touching the queue. A painter that is gone for any other reason
+//! is started again by the next command.
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once};
+use std::time::{Duration, Instant};
 
 use ewe::iced::futures::Stream;
 use tokio::sync::{mpsc as tmpsc, oneshot};
@@ -48,6 +52,28 @@ pub const DOCS_BUDGET: usize = 384 << 20;
 /// recursion, one frame chain per nesting level. Virtual memory: only the
 /// pages a deep body touches are ever made.
 pub const STACK: usize = 256 << 20;
+
+/// How long one command (a layout, a batch of tiles, a find) may keep the
+/// painter: a body past it is shown as its text ([`Why::Slow`]). Real mail
+/// lays out in tens of milliseconds; the review's 200 000 CSS rules over
+/// 5 000 `<div>`s took 37.8 s (prepare now keeps whole rules within a
+/// budget). An unoptimised build (the tests, `cargo run`) is ~20× slower,
+/// so there it is a minute.
+pub const SLOW: Duration = Duration::from_secs(if cfg!(debug_assertions) { 60 } else { 5 });
+
+static SLOW_MS: AtomicU64 = AtomicU64::new(SLOW.as_millis() as u64);
+
+fn slow() -> Duration {
+    Duration::from_millis(SLOW_MS.load(Ordering::Relaxed))
+}
+
+/// Give up on a command after `d` instead of [`SLOW`] (the tests); the
+/// limit it replaces.
+#[doc(hidden)]
+pub fn set_slow_limit(d: Duration) -> Duration {
+    let ms = d.as_millis().min(u128::from(u64::MAX)) as u64;
+    Duration::from_millis(SLOW_MS.swap(ms, Ordering::Relaxed))
+}
 
 /// A generation no paint had before (for the app's life).
 pub fn next_generation() -> u64 {
@@ -134,22 +160,67 @@ impl std::fmt::Debug for Answer {
     }
 }
 
+/// Where a command's answer goes, shared with the watchdog: a command given
+/// up on has its answer taken (the watchdog answers `Failed` and lets the
+/// channel go), and from then on nothing the slow painter sends arrives —
+/// the taking and every send hold the same lock.
+struct Reply<S>(Arc<Mutex<Option<S>>>);
+
+impl<S> Clone for Reply<S> {
+    fn clone(&self) -> Self {
+        Reply(self.0.clone())
+    }
+}
+
+impl<S> Reply<S> {
+    fn new(sender: S) -> Self {
+        Reply(Arc::new(Mutex::new(Some(sender))))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<S>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn take(&self) -> Option<S> {
+        self.lock().take()
+    }
+}
+
+impl Reply<tmpsc::UnboundedSender<Piece>> {
+    /// Send a piece; false when nobody listens any more, or the watchdog
+    /// gave up on this paint.
+    fn send(&self, piece: Piece) -> bool {
+        self.lock()
+            .as_ref()
+            .is_some_and(|tx| tx.send(piece).is_ok())
+    }
+}
+
+impl<T> Reply<oneshot::Sender<T>> {
+    /// Answer (once; nothing after the watchdog answered).
+    fn send(&self, answer: T) {
+        if let Some(tx) = self.take() {
+            let _ = tx.send(answer);
+        }
+    }
+}
+
 enum Cmd {
     Paint {
         job: Job,
         generation: u64,
-        out: tmpsc::UnboundedSender<Piece>,
+        out: Reply<tmpsc::UnboundedSender<Piece>>,
         cancel: Cancel,
     },
     Tiles {
         generation: u64,
         indices: Vec<usize>,
-        out: oneshot::Sender<Piece>,
+        out: Reply<oneshot::Sender<Piece>>,
     },
     Ask {
         generation: u64,
         ask: Ask,
-        out: oneshot::Sender<Answer>,
+        out: Reply<oneshot::Sender<Answer>>,
     },
     Forget(u64),
     Warm(Job),
@@ -159,6 +230,29 @@ enum Cmd {
 }
 
 impl Cmd {
+    /// What the watchdog answers when this command is given up on.
+    fn on_slow(&self) -> Option<Box<dyn FnOnce() + Send>> {
+        match self {
+            Cmd::Paint { out, .. } => {
+                let out = out.clone();
+                Some(Box::new(move || {
+                    if let Some(tx) = out.take() {
+                        let _ = tx.send(Piece::Failed(Why::Slow));
+                    }
+                }))
+            }
+            Cmd::Tiles { out, .. } => {
+                let out = out.clone();
+                Some(Box::new(move || out.send(Piece::Failed(Why::Slow))))
+            }
+            Cmd::Ask { out, .. } => {
+                let out = out.clone();
+                Some(Box::new(move || out.send(Answer::Failed)))
+            }
+            _ => None,
+        }
+    }
+
     fn generation(&self) -> Option<u64> {
         match self {
             Cmd::Paint { generation, .. }
@@ -256,33 +350,174 @@ fn guarded<T>(f: impl FnOnce() -> T) -> Result<T, ()> {
     catch_unwind(AssertUnwindSafe(f)).map_err(|_| ())
 }
 
-fn run(rx: mpsc::Receiver<Cmd>, mut queue: VecDeque<Cmd>) {
+/// The painter's queue and who works it.
+struct Painter {
+    /// Commands waiting, oldest first.
+    queue: VecDeque<Cmd>,
+    /// The painter thread whose turn it is: a thread that finds another
+    /// number has been replaced (it panicked, or was too slow) and ends
+    /// without answering or touching the queue.
+    turn: u64,
+    /// A thread runs for `turn`.
+    running: bool,
+    /// What that thread is doing, and since when (the watchdog's).
+    busy: Option<Busy>,
+    /// Threads given up on that still run.
+    stuck: usize,
+}
+
+struct Busy {
+    since: Instant,
+    /// The asker's answer when the command is given up on.
+    fail: Option<Box<dyn FnOnce() + Send>>,
+}
+
+static PAINTER: Mutex<Painter> = Mutex::new(Painter {
+    queue: VecDeque::new(),
+    turn: 0,
+    running: false,
+    busy: None,
+    stuck: 0,
+});
+/// A command queued (the painter waits on it).
+static WORK: Condvar = Condvar::new();
+/// A command began (the watchdog waits on it).
+static WATCH: Condvar = Condvar::new();
+
+fn painter() -> MutexGuard<'static, Painter> {
+    PAINTER.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The next command worth running (superseded ones are dropped: their
+/// askers hear nothing).
+fn next(queue: &mut VecDeque<Cmd>) -> Option<Cmd> {
+    while let Some(cmd) = queue.pop_front() {
+        if !superseded(&cmd, queue) {
+            return Some(cmd);
+        }
+    }
+    None
+}
+
+/// A fresh painter thread for the queue (the current one panicked, was
+/// given up on, or never started).
+fn hand_over(p: &mut Painter) {
+    p.turn += 1;
+    p.running = false;
+    p.busy = None;
+    if !p.queue.is_empty() {
+        start(p);
+    }
+}
+
+/// Start the painter thread for `p.turn`.
+fn start(p: &mut Painter) {
+    let turn = p.turn;
+    let spawned = std::thread::Builder::new()
+        .name("ewe-mail-paint".into())
+        .stack_size(STACK)
+        .spawn(move || run(turn));
+    p.running = spawned.is_ok();
+    if !p.running {
+        // no thread to be had: every asker's channel closes, and each body
+        // stays as it is (the next command tries again)
+        p.queue.clear();
+    }
+}
+
+/// Should the thread of `turn` end in any way but its own (a panic outside
+/// a command), the queue still goes on.
+struct Ward(u64);
+
+impl Drop for Ward {
+    fn drop(&mut self) {
+        let mut p = painter();
+        if p.turn == self.0 {
+            hand_over(&mut p);
+        }
+    }
+}
+
+fn run(turn: u64) {
+    let _ward = Ward(turn);
     let mut docs = Docs::default();
     loop {
-        if queue.is_empty() {
-            match rx.recv() {
-                Ok(c) => queue.push_back(c),
-                Err(_) => return,
+        let cmd = {
+            let mut p = painter();
+            loop {
+                if p.turn != turn {
+                    return;
+                }
+                if let Some(cmd) = next(&mut p.queue) {
+                    p.busy = Some(Busy {
+                        since: Instant::now(),
+                        fail: cmd.on_slow(),
+                    });
+                    WATCH.notify_all();
+                    break cmd;
+                }
+                p = WORK.wait(p).unwrap_or_else(|e| e.into_inner());
             }
-        }
-        while let Ok(c) = rx.try_recv() {
-            queue.push_back(c);
-        }
-        let Some(cmd) = queue.pop_front() else {
-            continue;
         };
-        if superseded(&cmd, &queue) {
-            continue;
+        let done = handle(cmd, &mut docs);
+        let mut p = painter();
+        if p.turn != turn {
+            // given up on while it worked: the watchdog answered for it and
+            // another painter has the queue. Its documents go with it, on
+            // this thread (a Blitz document is not `Send`).
+            p.stuck = p.stuck.saturating_sub(1);
+            drop(p);
+            let _ = guarded(move || drop(docs));
+            return;
         }
-        if handle(cmd, &mut docs).is_err() {
+        p.busy = None;
+        if done.is_err() {
             // a document panicked: what this thread holds may be half made
             // (its documents, its font context). Let it all go and hand the
-            // rest of the queue to a fresh painter.
+            // queue to a fresh painter.
+            hand_over(&mut p);
+            drop(p);
             let _ = guarded(move || drop(docs));
-            start(rx, queue);
             return;
         }
     }
+}
+
+/// The watchdog: a command running past [`SLOW`] is given up on — its
+/// asker answered `Failed`, the queue handed to a fresh painter.
+fn watch() {
+    let mut p = painter();
+    loop {
+        let Some(since) = p.busy.as_ref().map(|b| b.since) else {
+            p = WATCH.wait(p).unwrap_or_else(|e| e.into_inner());
+            continue;
+        };
+        let due = since + slow();
+        let now = Instant::now();
+        if now < due {
+            p = WATCH
+                .wait_timeout(p, due - now)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+            continue;
+        }
+        let fail = p.busy.take().and_then(|b| b.fail);
+        p.stuck += 1;
+        if let Some(fail) = fail {
+            fail();
+        }
+        hand_over(&mut p);
+    }
+}
+
+fn watchdog() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // no watchdog to be had: the painter works as before, unwatched
+        let _ = std::thread::Builder::new()
+            .name("ewe-mail-watch".into())
+            .spawn(watch);
+    });
 }
 
 /// One command; `Err` when it panicked (its asker was told `Failed`).
@@ -297,7 +532,7 @@ fn handle(cmd: Cmd, docs: &mut Docs) -> Result<(), ()> {
             let t0 = Instant::now();
             let painted = guarded(|| {
                 let (live, laid) = Live::lay_out(&job);
-                if cancel.is_set() || out.send(laid).is_err() {
+                if cancel.is_set() || !out.send(laid) {
                     return;
                 }
                 let Some(live) = live else { return };
@@ -314,7 +549,7 @@ fn handle(cmd: Cmd, docs: &mut Docs) -> Result<(), ()> {
                 first.dedup();
                 let tiles: Vec<_> = first.into_iter().filter_map(|i| d.live.tile(i)).collect();
                 d.live.rest();
-                if cancel.is_set() || out.send(Piece::Tiles(tiles)).is_err() {
+                if cancel.is_set() || !out.send(Piece::Tiles(tiles)) {
                     return;
                 }
                 let _ = out.send(d.live.done(t0.elapsed().as_secs_f64() * 1000.0));
@@ -337,7 +572,7 @@ fn handle(cmd: Cmd, docs: &mut Docs) -> Result<(), ()> {
                 }
                 None => Piece::Gone,
             });
-            let _ = out.send(piece.clone().unwrap_or(Piece::Failed(Why::Broke)));
+            out.send(piece.clone().unwrap_or(Piece::Failed(Why::Broke)));
             piece.map(|_| ())
         }
         Cmd::Ask {
@@ -363,7 +598,7 @@ fn handle(cmd: Cmd, docs: &mut Docs) -> Result<(), ()> {
                     }
                 }
             });
-            let _ = out.send(answer.clone().unwrap_or(Answer::Failed));
+            out.send(answer.clone().unwrap_or(Answer::Failed));
             answer.map(|_| ())
         }
         Cmd::Forget(generation) => guarded(|| docs.forget(generation)),
@@ -383,40 +618,14 @@ fn handle(cmd: Cmd, docs: &mut Docs) -> Result<(), ()> {
     }
 }
 
-/// The painter's queue (`None` until the first command; a sender whose
-/// thread is gone is replaced by the next [`send`]).
-static QUEUE: Mutex<Option<mpsc::Sender<Cmd>>> = Mutex::new(None);
-
-/// A painter thread over `rx`, `queue` first.
-fn start(rx: mpsc::Receiver<Cmd>, queue: VecDeque<Cmd>) {
-    let spawned = std::thread::Builder::new()
-        .name("ewe-mail-paint".into())
-        .stack_size(STACK)
-        .spawn(move || run(rx, queue));
-    if spawned.is_err() {
-        // no thread to be had: every asker's channel closes, and each body
-        // stays as it is (the next command tries again)
-        if let Ok(mut q) = QUEUE.lock() {
-            *q = None;
-        }
-    }
-}
-
 fn send(cmd: Cmd) {
-    let Ok(mut q) = QUEUE.lock() else { return };
-    let cmd = match q.as_ref() {
-        Some(tx) => match tx.send(cmd) {
-            Ok(()) => return,
-            // the painter is gone: another one starts with this command
-            Err(mpsc::SendError(cmd)) => cmd,
-        },
-        None => cmd,
-    };
-    let (tx, rx) = mpsc::channel::<Cmd>();
-    let _ = tx.send(cmd);
-    *q = Some(tx);
-    drop(q);
-    start(rx, VecDeque::new());
+    watchdog();
+    let mut p = painter();
+    p.queue.push_back(cmd);
+    if !p.running {
+        start(&mut p);
+    }
+    WORK.notify_all();
 }
 
 /// Lay out `job` as paint `generation` and keep it; the pieces arrive on the
@@ -430,7 +639,7 @@ pub fn paint(
     send(Cmd::Paint {
         job,
         generation,
-        out,
+        out: Reply::new(out),
         cancel,
     });
     ewe::iced::futures::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|p| (p, rx)) })
@@ -443,7 +652,7 @@ pub async fn tiles(generation: u64, indices: Vec<usize>) -> Option<Piece> {
     send(Cmd::Tiles {
         generation,
         indices,
-        out,
+        out: Reply::new(out),
     });
     rx.await.ok()
 }
@@ -455,7 +664,7 @@ pub async fn ask(generation: u64, ask: Ask) -> Option<Answer> {
     send(Cmd::Ask {
         generation,
         ask,
-        out,
+        out: Reply::new(out),
     });
     rx.await.ok()
 }
@@ -493,4 +702,11 @@ pub async fn kept() -> usize {
     let (out, rx) = oneshot::channel();
     send(Cmd::Count(out));
     rx.await.unwrap_or_default()
+}
+
+/// How many painter threads were given up on and still run (the tests:
+/// each ends by itself when its layout does).
+#[doc(hidden)]
+pub fn stuck() -> usize {
+    painter().stuck
 }
