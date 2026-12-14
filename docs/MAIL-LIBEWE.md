@@ -595,6 +595,42 @@ Several are ewe Settings' and Komble's asks too (their numbers in brackets).
 
 ## Measured
 
+**Phase 3, 2026-12-14** — `scripts/measure.sh`, headless cage 1280×720, Ewe Dark, the fixture home
+of phase 1 (stand-in tools, no account), 1 warm-up + 5 runs each, back to back: the release build
+of `int/mail-phase2` after the review's fixes (fat LTO, opt "s", tiny-skia/vello_cpu at 3,
+stripped, **`panic = "unwind"`**) against the installed `/usr/bin/ewe-mail-app` 0.1.0-beta, and
+against phase 1's release build (`3e76f54`) for the demo scenes. The box was busy (other ports
+compiling: load 3–7 on 8 cores).
+
+| | 0.1.0 (Tauri + WebKitGTK) | ewe-mail-next, phase 3 |
+|---|---|---|
+| first frame ("No mail accounts yet") | 828 ms (778–860) | **215 ms** (182–234) |
+| PSS at +5 s | 273.4 MB (ewe-mail-app 111.6 + WebKitWebProcess 136.1 + WebKitNetworkProcess 19.0 + glycin-svg 6.7 + bwrap 0.3) | **36.5 MB** (one process) |
+| RSS at +5 s | 507.7 MB | 46.0 MB |
+| processes | 5 | 1 |
+| binary | 11.9 MB + webkit2gtk-4.1 + gtk3 | 34.9 MB stripped (phase 1: 31.0; unwind tables ≈ +3 MB); links libfontconfig/libfreetype (Blitz's system fonts) |
+
+On the demo (`--shot=`), merged vs phase 1, back to back:
+
+| | phase 1 (`3e76f54`) | phase 3 |
+|---|---|---|
+| the heavy newsletter: list | 189 ms | 216 ms |
+| … its first screen of tiles | 374 ms (185 ms after the list) | 403 ms (187 ms after the list) |
+| … settled frame | 459 ms | 458 ms |
+| … PSS with it open | 40.2 MB | **51.7 MB** |
+| a plain conversation open (`thread`): PSS | 35.3 MB | 37.4 MB |
+
+The heavy newsletter's +11.5 MB is the find slice's design: the laid-out Blitz document stays
+alive on the painter's thread (find, selection, copy, tiles painted on demand) where phase 1
+dropped it after painting; the review's fix bounds it (≤ 384 MB of documents by weight, ≤ 6).
+The plain conversation's +2 MB is the larger binary (unwinding). The first frame is the same as
+phase 1's when both run back to back (444 vs 449 ms on a box at load 13; 215 vs ~200 ms at load
+5); phase 1's 151 ms was a quieter box. The `clean` pre-pass costs nothing on ordinary mail (it
+returns the text borrowed).
+
+Build: the release build after the switch to `unwind` rebuilt every dependency (another panic
+strategy); an app-only change links in 4 min 39 s (fat LTO, load ~10).
+
 **Phase 1, 2026-12-13** — `scripts/measure.sh`, headless cage 1280×720, Ewe Dark, fixture home
 (the ewe tools are stand-ins: signed out of Google, no mail account; `secret-tool`, `xdg-open`,
 `ewe-sync` refused), 1 warm-up + 5 runs each, back to back: the release build of
