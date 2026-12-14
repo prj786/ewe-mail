@@ -484,3 +484,30 @@ fn eight_million_words_are_shown_as_text() {
     let raw = format!("<p>{}</p>", "word ".repeat(20_000));
     assert!(matches!(ended(&paint(raw)), Piece::Done { .. }));
 }
+
+/// Re-review 4 (LOW): the blank went into the first place the src's URL
+/// appeared — an `alt` or a `title` holding the same URL took it, the web
+/// URL stayed in `src`, and the painter asked the web for it with pictures
+/// off (the gate's blank and its "wanted" list caught it). The src is
+/// replaced by its own place in the tag now: nothing is asked.
+#[test]
+fn an_alt_holding_the_src_url_does_not_take_its_blank() {
+    let _one = serial();
+    let u = "http://127.0.0.1:1";
+    let raw = format!(
+        r#"<img alt="{u}/d.png" src="{u}/d.png" width="300" height="100"><img title="{u}/t.gif" src="{u}/t.gif" width="1" height="1">"#
+    );
+    let pieces = paint(cleaned(&raw));
+    let Piece::Done {
+        fetch, log, asked, ..
+    } = ended(&pieces)
+    else {
+        panic!("{:?}", ended(&pieces));
+    };
+    assert!(log.wanted.is_empty(), "the painter asked the web: {log:?}");
+    assert!(log.answered.is_empty() && log.refused.is_empty());
+    // the picture is still known (the bar, and what Show fetches); the
+    // tracking pixel never
+    assert_eq!(fetch, &vec![format!("{u}/d.png")]);
+    assert!(asked);
+}

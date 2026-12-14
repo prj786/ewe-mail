@@ -162,35 +162,72 @@ fn trim_float(v: f32) -> String {
 
 /// An attribute's value in one tag (`ammonia` writes them double-quoted).
 fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
-    let lower = tag.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(i) = lower[from..].find(name) {
-        let at = from + i;
-        from = at + name.len();
-        let before = lower[..at].chars().last();
-        if !before.is_some_and(char::is_whitespace) {
-            continue;
-        }
-        let rest = lower[from..].trim_start();
-        if !rest.starts_with('=') {
-            continue;
-        }
-        let vstart = tag.len() - rest.len() + 1;
-        let v = tag[vstart..].trim_start();
-        let vstart = tag.len() - v.len();
-        let (q, body) = match v.chars().next() {
-            Some(c @ ('"' | '\'')) => (Some(c), &tag[vstart + 1..]),
-            _ => (None, &tag[vstart..]),
-        };
-        let end = match q {
-            Some(c) => body.find(c).unwrap_or(body.len()),
-            None => body
-                .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
-                .unwrap_or(body.len()),
-        };
-        return Some(&body[..end]);
+    attr_at(tag, name).map(|r| &tag[r])
+}
+
+/// Where an attribute's value is in one tag (bytes; empty for an attribute
+/// without one). The tag is read attribute by attribute — names with ASCII
+/// case ignored, values quoted or not, as HTML reads them — so a name or a
+/// URL inside another attribute's value (`alt="… src=…"`) is never taken
+/// for the attribute; the first of two with one name wins, as in HTML.
+fn attr_at(tag: &str, name: &str) -> Option<std::ops::Range<usize>> {
+    let b = tag.as_bytes();
+    let space = |c: u8| c.is_ascii_whitespace();
+    // past `<` and the tag's name
+    let mut i = 1;
+    while i < b.len() && !(space(b[i]) || b[i] == b'>' || b[i] == b'/') {
+        i += 1;
     }
-    None
+    loop {
+        while i < b.len() && (space(b[i]) || b[i] == b'/') {
+            i += 1;
+        }
+        if i >= b.len() || b[i] == b'>' {
+            return None;
+        }
+        let name_at = i;
+        while i < b.len() && !(space(b[i]) || matches!(b[i], b'=' | b'>' | b'/')) {
+            i += 1;
+        }
+        let name_end = i;
+        if name_end == name_at {
+            // a stray `=`
+            i += 1;
+            continue;
+        }
+        while i < b.len() && space(b[i]) {
+            i += 1;
+        }
+        let value = if b.get(i) == Some(&b'=') {
+            i += 1;
+            while i < b.len() && space(b[i]) {
+                i += 1;
+            }
+            match b.get(i) {
+                Some(&q @ (b'"' | b'\'')) => {
+                    let from = i + 1;
+                    let to = b[from..]
+                        .iter()
+                        .position(|&c| c == q)
+                        .map_or(b.len(), |n| from + n);
+                    i = (to + 1).min(b.len());
+                    from..to
+                }
+                _ => {
+                    let from = i;
+                    while i < b.len() && !(space(b[i]) || b[i] == b'>') {
+                        i += 1;
+                    }
+                    from..i
+                }
+            }
+        } else {
+            i..i
+        };
+        if tag[name_at..name_end].eq_ignore_ascii_case(name) {
+            return Some(value);
+        }
+    }
 }
 
 fn number(v: Option<&str>) -> Option<u32> {
@@ -285,10 +322,15 @@ fn pictures(html: &str, show: bool, out: &mut Prepared) -> String {
         let end = start + len + 1;
         from = end;
         let tag = &html[start..end];
-        let Some(src) = attr(tag, "src") else {
+        let Some(src_at) = attr_at(tag, "src") else {
             continue;
         };
-        let Some(url) = web(src) else { continue };
+        let Some(url) = web(&tag[src_at.clone()]) else {
+            continue;
+        };
+        // the tag with its src (only: an `alt` or a `title` can hold the
+        // same URL) given another value
+        let with_src = |v: &str| format!("{}{v}{}", &tag[..src_at.start], &tag[src_at.end..]);
         let (w, h) = (number(attr(tag, "width")), number(attr(tag, "height")));
         let is_tracker = tracker(tag, w, h);
         if is_tracker && !out.trackers.contains(&url) {
@@ -302,12 +344,12 @@ fn pictures(html: &str, show: bool, out: &mut Prepared) -> String {
         let index = out.pictures.iter().position(|p| *p == url);
         let replaced = if show && !is_tracker {
             // the painter reads the same URL the fetcher fetched
-            tag.replacen(src, &url, 1)
+            with_src(&url)
         } else {
             match (w, h) {
-                (Some(w), Some(h)) if !is_tracker => tag.replacen(src, &blank(w, h), 1),
-                (Some(w), Some(h)) => tag.replacen(src, &blank(w.min(2), h.min(2)), 1),
-                _ => hidden(&tag.replacen(src, &blank(1, 1), 1)),
+                (Some(w), Some(h)) if !is_tracker => with_src(&blank(w, h)),
+                (Some(w), Some(h)) => with_src(&blank(w.min(2), h.min(2))),
+                _ => hidden(&with_src(&blank(1, 1))),
             }
         };
         let replaced = match index {
@@ -696,6 +738,40 @@ mod tests {
         let mail = r#"<div class="x"><p>Hi <b>there</b><br>you</p><!-- c --></div>"#;
         assert_eq!(tame(mail).html, mail);
         assert_eq!(tame(mail).elements, 4);
+    }
+
+    #[test]
+    fn only_the_src_is_replaced_never_an_attribute_holding_the_same_url() {
+        // the review's: an alt / a title holding the src's URL took the
+        // blank, and the web URL stayed in src
+        let u = "http://127.0.0.1:1";
+        let html = format!(
+            r#"<img alt="{u}/d.png" src="{u}/d.png" width="300" height="100"><img title="{u}/t.gif" src="{u}/t.gif" width="1" height="1">"#
+        );
+        for show in [false, true] {
+            let p = prepare(&html, &paper(), show);
+            let body = &p.html[p.html.find("<body>").unwrap()..];
+            assert!(body.contains(&format!(r#"alt="{u}/d.png""#)), "{body}");
+            assert!(body.contains(&format!(r#"title="{u}/t.gif""#)), "{body}");
+            assert_eq!(
+                body.contains(&format!(r#"src="{u}/d.png""#)),
+                show,
+                "show={show}: {body}"
+            );
+            assert!(!body.contains(&format!(r#"src="{u}/t.gif""#)), "{body}");
+        }
+        // a name inside another value is not the attribute
+        let tag = r#"<img alt="see src=http://evil.example/x.png" data-x='width=1' src="https://real.example/a.png" width="300">"#;
+        assert_eq!(attr(tag, "src"), Some("https://real.example/a.png"));
+        assert_eq!(attr(tag, "width"), Some("300"));
+        let p = prepare(tag, &paper(), false);
+        assert_eq!(p.pictures, vec!["https://real.example/a.png"]);
+        assert!(p.html.contains("see src=http://evil.example/x.png"));
+        // unquoted, upper case, spaces around =, no value, the first wins
+        let tag = "<IMG SRC = http://a.example/x.png?a=1 hidden src=\"http://b.example/\">";
+        assert_eq!(attr(tag, "src"), Some("http://a.example/x.png?a=1"));
+        assert_eq!(attr(tag, "hidden"), Some(""));
+        assert_eq!(attr(tag, "alt"), None);
     }
 
     #[test]
