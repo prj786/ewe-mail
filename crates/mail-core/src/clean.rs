@@ -116,32 +116,199 @@ fn lift_head_styles(html: &str) -> String {
     format!("{styles}{}", &html[head_end..])
 }
 
-/// Does the cleaned HTML still name a picture, font or background on the
-/// web? Only http(s) (and protocol-relative) URLs count: data: is local.
-pub fn names_remote(html: &str) -> bool {
-    let l = html.to_ascii_lowercase();
-    let attrs = [
-        "src=\"http",
-        "src='http",
-        "src=\"//",
-        "src='//",
-        "background=\"http",
-        "background='http",
-        "poster=\"http",
+/// Undo the entities the serializer writes into attribute values: a
+/// `style='…url("http…")'` comes out as `url(&quot;http…&quot;)` and names
+/// the web just the same. One pass, so `&amp;quot;` stays `&quot;`.
+fn decode_entities(s: &str) -> String {
+    const ENTITIES: [(&str, char); 5] = [
+        ("&quot;", '"'),
+        ("&#34;", '"'),
+        ("&apos;", '\''),
+        ("&#39;", '\''),
+        ("&amp;", '&'),
     ];
-    if attrs.iter().any(|a| l.contains(a)) {
-        return true;
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        match ENTITIES.iter().find(|(e, _)| rest.starts_with(e)) {
+            Some((e, c)) => {
+                out.push(*c);
+                rest = &rest[e.len()..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
     }
-    // CSS: url(http…), url("http…"), url('//…'), @import
-    let mut i = 0;
-    while let Some(p) = l[i..].find("url(") {
-        let after = l[i + p + 4..].trim_start().trim_start_matches(['"', '\'']);
-        if after.starts_with("http") || after.starts_with("//") {
+    out.push_str(rest);
+    out
+}
+
+/// Undo CSS escapes the way the engine's CSS tokenizer does (css-syntax
+/// §4.3.7): `\68` and `\000068 ` are "h", `\h` is "h", and a backslash
+/// before a newline is a line continuation that vanishes.
+fn decode_css_escapes(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match it.peek().copied() {
+            None => {}
+            Some('\n' | '\x0c') => {
+                it.next();
+            }
+            Some('\r') => {
+                it.next();
+                it.next_if_eq(&'\n');
+            }
+            Some(h) if h.is_ascii_hexdigit() => {
+                let mut v = 0u32;
+                for _ in 0..6 {
+                    match it.next_if(char::is_ascii_hexdigit) {
+                        Some(d) => v = v * 16 + d.to_digit(16).unwrap_or(0),
+                        None => break,
+                    }
+                }
+                // one whitespace after the digits belongs to the escape
+                if it.next_if_eq(&'\r').is_some() {
+                    it.next_if_eq(&'\n');
+                } else {
+                    it.next_if(|w| matches!(w, ' ' | '\t' | '\n' | '\x0c'));
+                }
+                out.push(
+                    char::from_u32(v)
+                        .filter(|&c| c != '\0')
+                        .unwrap_or('\u{fffd}'),
+                );
+            }
+            Some(other) => {
+                it.next();
+                out.push(other);
+            }
+        }
+    }
+    out
+}
+
+/// Does the URL that starts here (an attribute value, or a CSS string or
+/// url() after its quote) go to the web? Read as a URL parser reads it:
+/// leading spaces and control characters go, tabs and newlines inside are
+/// dropped; then `http:`, `https:` or protocol-relative `//` (a backslash
+/// counts as a slash). `rest` is lower-case.
+fn is_web(rest: &str) -> bool {
+    let head: String = rest
+        .trim_start_matches(|c: char| c <= ' ')
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+        .take(6)
+        .collect();
+    let mut two = head.chars();
+    head.starts_with("http:")
+        || head.starts_with("https:")
+        || matches!(
+            (two.next(), two.next()),
+            (Some('/' | '\\'), Some('/' | '\\'))
+        )
+}
+
+/// What follows each `needle` in `hay`.
+fn after_each<'a>(hay: &'a str, needle: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+    hay.match_indices(needle)
+        .map(move |(i, _)| &hay[i + needle.len()..])
+}
+
+/// A value after `=` or `(`: past the spaces and one opening quote.
+fn unquoted(rest: &str) -> &str {
+    let v = rest.trim_start_matches(|c: char| c <= ' ');
+    v.strip_prefix(['"', '\'']).unwrap_or(v)
+}
+
+/// `image-set("http…" 1x)`: the strings in it are URLs too. Looks at each
+/// string up to the closing parenthesis; says whether one names the web
+/// and where in `rest` it stopped looking.
+fn image_set_names_web(rest: &str) -> (bool, usize) {
+    let mut depth = 1;
+    let mut chars = rest.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '"' | '\'' => {
+                if is_web(&rest[i + 1..]) {
+                    return (true, i);
+                }
+                for (_, d) in chars.by_ref() {
+                    if d == c || d == '\n' {
+                        break;
+                    }
+                }
+            }
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return (false, i);
+                }
+            }
+            '<' | '>' | ';' | '}' => return (false, i),
+            _ => {}
+        }
+    }
+    (false, rest.len())
+}
+
+/// Every `image-set(` in the CSS, each part of it read once: one nested in
+/// another was already read with it (a mail of nested image-sets stays a
+/// linear read, not a quadratic one).
+fn any_image_set_names_web(css: &str) -> bool {
+    const F: &str = "image-set(";
+    let mut read_to = 0;
+    for (i, _) in css.match_indices(F) {
+        if i < read_to {
+            continue;
+        }
+        let start = i + F.len();
+        let (web, end) = image_set_names_web(&css[start..]);
+        if web {
             return true;
         }
-        i += p + 4;
+        read_to = start + end;
     }
-    l.contains("@import")
+    false
+}
+
+/// Does the cleaned HTML still name a picture, font or background on the
+/// web? Only http(s) (and protocol-relative) URLs count: data: is local.
+///
+/// This decides only whether the window offers "Show pictures"; it does
+/// NOT decide whether pictures load. That is the person's say alone (Show,
+/// Always for the sender, `remote_images = always`) and the frame's CSP
+/// holds to it, because a scan of text can always miss what the engine
+/// still fetches. Still it reads the HTML the way the engine will: the
+/// serializer's entities undone, CSS escapes and line continuations
+/// decoded, the spaces a URL parser drops skipped — 0.1.0 missed
+/// `url(\68ttp://…)`, `src=" http://…"` and `url("\⏎http://…")`.
+pub fn names_remote(html: &str) -> bool {
+    let html = decode_entities(html).to_ascii_lowercase();
+    // pictures named by attributes: src="http…", src=" http…", src="//…"
+    for name in ["src=", "background=", "poster="] {
+        if after_each(&html, name).any(|rest| is_web(unquoted(rest))) {
+            return true;
+        }
+    }
+    // CSS: url(http…), url( "\68ttp…"), src("http…"), image-set("http…"),
+    // @import — escapes decoded first, so `u\72l(` is url( too
+    let css = decode_css_escapes(&html).to_ascii_lowercase();
+    for f in ["url(", "src("] {
+        if after_each(&css, f).any(|rest| is_web(unquoted(rest))) {
+            return true;
+        }
+    }
+    any_image_set_names_web(&css) || css.contains("@import")
 }
 
 /// The deepest an element may nest in a mail before it is cleaned: deeper
@@ -535,6 +702,91 @@ mod tests {
         assert!(c(r#"<p style="background:url('//t.example/b.png')">x</p>"#).remote);
         let bad_style = c(r#"<p style="width:expression(alert(1))">x</p>"#);
         assert!(!bad_style.html.contains("expression"));
+    }
+
+    /// 0.1.0's scan called these local, and the window then let them load
+    /// unasked. The window no longer trusts the scan (pictures wait for the
+    /// person), but the scan should still see them, so the bar is offered.
+    #[test]
+    fn remote_spelled_the_way_an_engine_still_fetches() {
+        let remote = [
+            // CSS escapes: \68 is "h", \000068 + one space too, \h is h
+            r#"<p style="background:url(\68ttp://t.example/b.png)">x</p>"#,
+            r#"<p style="background:url('\000068 ttp://t.example/b.png')">x</p>"#,
+            r#"<style>p{background:url("\h\t\t\p://t.example/b.png")}</style><p>x</p>"#,
+            r#"<p style="background:u\72l(http://t.example/b.png)">x</p>"#,
+            r#"<style>@\69mport "https://t.example/f.css";</style>"#,
+            // a leading space or control character: the URL parser drops it
+            r#"<img src=" http://t.example/p.png">"#,
+            r#"<img src="&#10;&#9; https://t.example/p.png">"#,
+            r#"<img src="&#1;http://t.example/p.png">"#,
+            r#"<p style="background:url(' http://t.example/b.png')">x</p>"#,
+            r#"<p style="background:url(   	http://t.example/b.png)">x</p>"#,
+            // tabs and newlines inside a URL are dropped too
+            r#"<img src="ht&#9;tp://t.example/p.png">"#,
+            // CSS line continuation: backslash, newline, gone
+            "<p style=\"background:url('\\\nhttp://t.example/b.png')\">x</p>",
+            "<style>p{background:url(\"\\\r\nhttp://t.example/b.png\")}</style><p>x</p>",
+            // the serializer writes a quote inside a style as &quot;
+            r#"<p style='background:url("http://t.example/b.png")'>x</p>"#,
+            // the strings in image-set() are URLs
+            r#"<p style="background-image:image-set('https://t.example/b.png' 1x)">x</p>"#,
+            r#"<p style="background-image:-webkit-image-set(url(a.png) 1x, 'https://t.example/b.png' 2x)">x</p>"#,
+            // the scheme in any case, and without its slashes
+            r#"<img src="HTTPS://T.EXAMPLE/P.PNG">"#,
+            r#"<img src="http:t.example/p.png">"#,
+        ];
+        for html in remote {
+            let out = c(html);
+            assert!(out.remote, "missed: {html}\ncleaned: {}", out.html);
+        }
+    }
+
+    #[test]
+    fn local_stays_local() {
+        let local = [
+            r#"<p>Hello</p>"#,
+            r#"<img src="data:image/png;base64,iVBORw0KGgo=">"#,
+            // links are not fetched; a URL in the text is not either
+            r#"<a href="https://t.example/x">see (https://t.example/x)</a>"#,
+            r#"<p>url: https://t.example/x</p>"#,
+            r#"<p style="background:url(data:image/png;base64,iVBORw0KGgo=)">x</p>"#,
+            r#"<p style="background:url('\64 ata:image/png;base64,iVBORw0KGgo=')">x</p>"#,
+            r#"<p style="background-image:image-set('data:image/png;base64,iVBORw0KGgo=' 1x)">x</p><a href="https://t.example/x">x</a>"#,
+            r#"<p style="color:red;font-family:'Helvetica Neue'">x</p><a href="http://t.example/">x</a>"#,
+        ];
+        for html in local {
+            let out = c(html);
+            assert!(!out.remote, "remote?: {html}\ncleaned: {}", out.html);
+        }
+    }
+
+    #[test]
+    fn nested_image_sets_are_read_once() {
+        // 100 000 nested image-sets: read once, not once per image-set
+        let deep = "<p style=\"background:".to_string() + &"image-set(".repeat(100_000);
+        let t = std::time::Instant::now();
+        assert!(!names_remote(&(deep.clone() + "'a.png' 1x)\">x</p>")));
+        assert!(names_remote(
+            &(deep + "'http://t.example/b.png' 1x)\">x</p>")
+        ));
+        assert!(t.elapsed().as_secs() < 5, "took {:?}", t.elapsed());
+    }
+
+    #[test]
+    fn css_escapes_decode_like_a_tokenizer() {
+        assert_eq!(decode_css_escapes(r"\68ttp"), "http");
+        assert_eq!(decode_css_escapes(r"\000068 ttp"), "http");
+        assert_eq!(decode_css_escapes("\\68\r\nttp"), "http");
+        assert_eq!(decode_css_escapes(r"\h\t\t\p"), "http");
+        assert_eq!(decode_css_escapes("a\\\nb\\\r\nc\\\x0cd"), "abcd");
+        assert_eq!(decode_css_escapes(r"\0 x\110000 y"), "\u{fffd}x\u{fffd}y");
+        assert_eq!(decode_css_escapes(r#"\'q\"\\"#), r#"'q"\"#);
+        assert_eq!(decode_css_escapes("end\\"), "end");
+        assert_eq!(
+            decode_entities("&amp;quot;&quot;&#39;&lt;"),
+            "&quot;\"'&lt;"
+        );
     }
 
     #[test]

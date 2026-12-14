@@ -1,6 +1,6 @@
 [package]
 name = "ewe-mail-app"
-version = "0.1.0-beta"
+version = "0.1.1-beta"
 description = "ewe Mail — your mail: Gmail and any other account, in one inbox"
 authors = ["scubba"]
 license = "MIT"

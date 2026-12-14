@@ -377,3 +377,34 @@ export function fileIcon(mime, name = "") {
   if (m.startsWith("text/")) return "fileText";
   return "file";
 }
+
+// ── pictures ─────────────────────────────────────────────────────────────────
+
+/**
+ * May this message load pictures from the web? Only when the person said so:
+ * Show for this message (`shown`), Always for this sender (`m.trusted`, or
+ * `trusted` this session), or the setting `remote_images = "always"`.
+ *
+ * `m.remote` does NOT decide this. It is the back end's text scan of the
+ * cleaned HTML and a scan can miss what the engine still fetches (CSS
+ * escapes, a leading space, a line continuation — 0.1.0 trusted it and a
+ * "local" mail loaded its tracking picture unasked). `remote` only decides
+ * whether the "Pictures are hidden" bar is worth showing.
+ */
+export function picturesAllowed(m, { remoteImages = "ask", trusted = {}, shown = {} } = {}) {
+  if (!m) return false;
+  if (remoteImages === "always") return true;
+  if (m.trusted) return true;
+  if (m.from && trusted[emailKey(m.from.email)]) return true;
+  return !!shown[m.id];
+}
+
+/**
+ * The CSP an HTML message's frame starts with: no network at all, pictures
+ * from the web only when `pictures` (picturesAllowed) is true. Inline data:
+ * pictures always show; fonts only as data:, CSS only inline.
+ */
+export function frameCsp(pictures) {
+  const img = pictures === true ? "img-src data: https: http:" : "img-src data:";
+  return `default-src 'none'; style-src 'unsafe-inline'; ${img}; font-src data:`;
+}
