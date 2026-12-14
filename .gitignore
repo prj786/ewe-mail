@@ -1,10 +1,5 @@
-node_modules/
-dist/
-src-tauri/target/
-src-tauri/gen/
-
-# real `ewe-theme show` output for screenshots (machine-specific)
-.dev-mock/theme-*.json
+# cargo's output (the workspace: crates/mail-core + app/)
+/target/
 
 # makepkg output
 pkg/
@@ -13,6 +8,3 @@ pkg/
 
 # Python bytecode (the test stand-ins)
 __pycache__/
-
-# the native workspace (crates/mail-core + app/): cargo's output
-/target/

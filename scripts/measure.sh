@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # How fast a build of ewe Mail paints its window, and how much memory it holds
-# once it has. Works for the installed Tauri app (/usr/bin/ewe-mail-app) and
-# the libewe one (ewe-mail-next): it only looks at the screen and at /proc.
+# once it has. Works for 0.1's Tauri app (the tag `tauri-final`) and the libewe
+# one (target/release/ewe-mail-app): it only looks at the screen and at /proc.
 # ewe Settings' scripts/measure.sh, with ewe Mail's back end fenced off.
 #
 #   scripts/measure.sh <binary> <xdg-config-dir> [app args…]

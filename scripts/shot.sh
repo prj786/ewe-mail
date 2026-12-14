@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launch ewe-mail-next (or any binary) inside a headless cage compositor
+# Launch ewe-mail-app (or any binary) inside a headless cage compositor
 # (nothing appears on the real screen), under its own session bus (single
 # instance never reaches the live desktop), with a given theme, and
 # screenshot it with grim. Prints the RSS/PSS of the app, then closes it.

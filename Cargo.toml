@@ -1,12 +1,9 @@
-# ewe Mail: the back end (crates/mail-core) and the libewe app (app/, the
-# binary `ewe-mail-next` until the switch) — docs/MAIL-LIBEWE.md. The Tauri
-# build (src-tauri) stays outside this workspace with its own lock and target,
-# so the Tauri CLI, the PKGBUILD and CI are unchanged until the switch; it
-# builds on mail-core by path.
+# ewe Mail: the back end (crates/mail-core) and the window on libewe (app/,
+# the binary `ewe-mail-app`) — docs/MAIL-LIBEWE.md. 0.1's Tauri build (the
+# Svelte page and src-tauri) is at the tag `tauri-final`.
 [workspace]
 resolver = "2"
 members = ["crates/mail-core", "app"]
-exclude = ["src-tauri"]
 
 # iced's software renderer with libewe's fixes (the clip mask filled once per
 # clip, a shadow clipped to the damage, damage regions merged): libewe carries

@@ -1838,7 +1838,7 @@ impl MailApp {
 
 impl App for MailApp {
     type Message = Message;
-    const ID: &'static str = "ewe-mail-next";
+    const ID: &'static str = "ewe-mail-app";
     const NAME: &'static str = "ewe Mail";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 

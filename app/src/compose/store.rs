@@ -1,5 +1,5 @@
 //! Unsent drafts kept across a closed window (`src/lib/drafts.js`): the app's
-//! own state file `$XDG_STATE_HOME/ewe-mail-next/drafts.json` (written
+//! own state file `$XDG_STATE_HOME/ewe-mail-app/drafts.json` (written
 //! atomically, `0600`, through [`ewe::desktop::AppState`]), at most 20, the
 //! newest first. Never the attachment tokens (they die with the process): an
 //! attachment is kept as its name and size only.

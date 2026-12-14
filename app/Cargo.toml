@@ -1,23 +1,25 @@
 [package]
-name = "ewe-mail-next"
-version = "0.1.0-beta"
+name = "ewe-mail-app"
+version = "0.2.0-beta"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/prj786/ewe-mail"
 # Blitz 0.3.0-beta.7 needs 1.96 (docs/SPIKE-HTML.md on the spike branch)
 rust-version = "1.96"
-description = "ewe Mail on libewe"
+description = "ewe Mail — your mail: Gmail and any other account, in one inbox"
 publish = false
 
 [lib]
 name = "ewe_mail"
 path = "src/lib.rs"
 
-# The binary = App::ID = the Wayland app id and the single-instance bus name
-# (org.ewe.ewe_mail_next). `ewe-mail-next` until the switch (docs/MAIL-LIBEWE.md),
-# so it never takes the installed ewe Mail's name or class.
+# The binary = App::ID = the Wayland app id (StartupWMClass in the desktop
+# entry: the dock, focus-or-launch), the single-instance bus name
+# (org.ewe.ewe_mail_app), the journal tag and the state folder. The name 0.1's
+# Tauri build had: /usr/bin/ewe-mail is the core's CLI (ewe's), so the window
+# is ewe-mail-APP.
 [[bin]]
-name = "ewe-mail-next"
+name = "ewe-mail-app"
 path = "src/main.rs"
 
 [dependencies]

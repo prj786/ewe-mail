@@ -55,7 +55,7 @@ cargo test -p mail-core --test e2e -- --nocapture --test-threads=1 2>&1 | tee "$
 
 # `--inbox`, the Mail plugin's source, through the real binary when one is
 # built (CI runs no release build): every account, rows, a count, one line
-bin="$root/src-tauri/target/release/ewe-mail-app"
+bin="$root/target/release/ewe-mail-app"
 if [ -x "$bin" ]; then
   out="$("$bin" --inbox --limit 5 2>>"$work/test.log")"
   printf '%s\n' "$out" >>"$work/test.log"

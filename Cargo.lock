@@ -1556,8 +1556,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "ewe-mail-next"
-version = "0.1.0-beta"
+name = "ewe-mail-app"
+version = "0.2.0-beta"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -3580,7 +3580,7 @@ dependencies = [
 
 [[package]]
 name = "mail-core"
-version = "0.1.0-beta"
+version = "0.2.0-beta"
 dependencies = [
  "ammonia",
  "async-imap",

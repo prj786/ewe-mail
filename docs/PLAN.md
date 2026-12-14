@@ -1,5 +1,11 @@
 # ewe Mail — the plan and the contracts
 
+> **Since 0.2.0-beta the window is native** (libewe, `app/`) and the engine is
+> `crates/mail-core` — docs/MAIL-LIBEWE.md. Where this plan says Svelte,
+> `src/lib`, `src-tauri/src` or `invoke`, read the native app and mail-core;
+> the contracts (commands, events, files, flags, the plugin's JSON) are
+> unchanged. 0.1's Tauri build is at the tag `tauri-final`.
+
 Owner's brief (2026-11-27): "new ewe app, ewe mail … same stack, same UI [as
 ewe Sync] … we already have Gmail and Google Cloud connection using the
 Google JSON auth file. Also if I set up any email it should be the same, so I

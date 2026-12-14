@@ -1,11 +1,10 @@
-# ewe Mail's back end (docs/MAIL-LIBEWE.md): the engine that was
+# ewe Mail's back end (docs/MAIL-LIBEWE.md): the engine that was 0.1's
 # src-tauri/src (accounts, IMAP/SMTP, Gmail, MIME, the HTML cleaner, threads,
-# the cache, settings, the launch), with no UI toolkit in it. The Tauri build
-# (src-tauri) and the libewe app (app/) both stand on it until the switch.
-# Edition 2021 as it was written; the version is the app's (`--version`).
+# the cache, settings, the launch), with no UI toolkit in it; the window (app/)
+# stands on it. Edition 2021 as it was written; the version is the app's.
 [package]
 name = "mail-core"
-version = "0.1.0-beta"
+version = "0.2.0-beta"
 description = "ewe Mail's back end: accounts, IMAP/SMTP, Gmail, MIME, the cleaner, the cache"
 authors = ["scubba"]
 license = "MIT"
