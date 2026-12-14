@@ -21,7 +21,7 @@ name = "ewe-mail-next"
 path = "src/main.rs"
 
 [dependencies]
-libewe = { git = "https://github.com/prj786/libewe", rev = "0fa4886d8cf258ae1b685c9a046bfd515d5e91ac" }
+libewe = { git = "https://github.com/prj786/libewe", rev = "ddb04cb4fd30043422001a48ac46e2c2338c9cb1" }
 mail-core = { path = "../crates/mail-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -56,5 +56,5 @@ jiff = "1"
 rusqlite = { version = "0.43", features = ["bundled"] }
 
 [dev-dependencies]
-libewe = { git = "https://github.com/prj786/libewe", rev = "0fa4886d8cf258ae1b685c9a046bfd515d5e91ac", features = ["test-utils"] }
+libewe = { git = "https://github.com/prj786/libewe", rev = "ddb04cb4fd30043422001a48ac46e2c2338c9cb1", features = ["test-utils"] }
 iced_runtime = "0.14"

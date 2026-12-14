@@ -10,7 +10,7 @@ reads `--inbox`) becomes a native app on libewe. The spike: branch `spike/html-b
 1. **The design does not change.** Same views, sizes, spacing, colours (tokens), words, icons, states, keys and behaviour as the released app; the old page is the spec; English verbatim; reference shots of the old app (dark + light, every view and state, narrow widths) beside the new app's `--shot=` scenes before a view is done; tokens only (house rule 8, `cargo ewe lint`).
 2. **Faster and sturdier, measured** against the installed build (first frame, PSS, the heavy cases below). Nothing blocks the UI thread; every async answer carries a sequence/target check so a late one never lands on something shown again; busy guards; re-picking a select's shown value does nothing.
 3. **Same contracts.** Binary, app id = `StartupWMClass`, desktop entry + MimeType list, single instance with argument hand-over, every launch flag (`--key=value`), `--version` JSON exit 0, the files on disk. Until the switch the new binary/app id is `<name>-next`. Nothing in ewe or other apps changes.
-4. Safety: never the owner's files, `~/.config`, ewe.conf, the live Hyprland/Quickshell (headless cage or the nested harness with a sandboxed HOME — `driver.sh spawn` does NOT sandbox HOME: pass `env HOME=…`); never install packages; libewe pinned at main `0fa4886` (+ `[patch.crates-io] iced_tiny_skia` at the same rev, tiny-skia opt-level 3); missing libewe pieces are built app-side and listed as libewe asks.
+4. Safety: never the owner's files, `~/.config`, ewe.conf, the live Hyprland/Quickshell (headless cage or the nested harness with a sandboxed HOME — `driver.sh spawn` does NOT sandbox HOME: pass `env HOME=…`); never install packages; libewe pinned at main `ddb04cb` (PR #12: Hyprland drops + the text clipboard on one data device; `0fa4886` through phase 3) (+ `[patch.crates-io] iced_tiny_skia` and `clipboard_wayland` at the same rev, tiny-skia opt-level 3); missing libewe pieces are built app-side and listed as libewe asks.
 
 ## Decisions (lead, 2026-12-13)
 
@@ -512,8 +512,9 @@ three slices:
   the page's `space-s + space-xs`) and its timer line runs in a shot (no `still`).
 - "Load more" is the list's last row (a virtual list's rows are one height): the list ends a few
   px lower than the page's button under its rows.
-- **Drops from other apps** do not reach the window on Hyprland today (libewe's transfer; a fix
-  is in progress on libewe `fix/hyprland-drops`): Attach works, a drop does not yet.
+- **Drops from other apps** on Hyprland need libewe `ddb04cb` (PR #12: one data device per app,
+  the text clipboard served by libewe's transfer worker), which 0.2.0 pins; before it a drop never
+  arrived (Attach always worked). Not yet tried on a real Hyprland desktop.
 
 ## Open questions (for the lead; phase 3's state)
 
@@ -606,12 +607,11 @@ three slices:
 
 ## libewe asks (from this port, for the lead — deduplicated in phase 3)
 
-Built app-side for now (libewe stays pinned at `0fa4886`); each would let Mail drop its own copy.
+Built app-side for now (libewe pinned at `ddb04cb` since the switch); each would let Mail drop its own copy.
 Several are ewe Settings' and Komble's asks too (their numbers in brackets).
 
-1. **Drops from other apps on Hyprland** (`ewe::transfer::drops`): nothing arrives today, so a
-   file dragged onto a message being written does nothing (Attach works). A fix is in progress
-   on libewe `fix/hyprland-drops`; Mail needs only the pin moved.
+1. ~~**Drops from other apps on Hyprland** (`ewe::transfer::drops`)~~ — **done**: libewe
+   `ddb04cb` (PR #12), pinned at the switch with `[patch.crates-io] clipboard_wayland`.
 2. **A body view** (the HTML paper): Blitz tiles painted on demand, link boxes, selection and
    find marks over the tiles, the pointer's press/drag/double/triple/Shift+click — as a libewe
    widget, shared with ewe Viewer (EPUB, DOCX, Markdown). Today `app/src/body/` (view.rs +
@@ -838,8 +838,8 @@ cache file, the same ewe.conf keys through `ewe-conf`. Check each caller on the 
 Index for the intended changes under Known differences (find in a message, links on release,
 tracking pixels never fetched, a failed setting restores only itself, the window closes at once
 while held sends finish), `Troubleshooting Knowledge.md` + `03-Components/libewe.md`'s Build
-guard (quads before images within a layer; iced reports no blur; drops on Hyprland until the
-pin moves), `ewe-facts.json` (ewe-mail's toolkit); `project-map/.vault/vault-check.sh` green.
+guard (quads before images within a layer; iced reports no blur; drops on Hyprland need libewe
+`ddb04cb`+ and the `clipboard_wayland` patch), `ewe-facts.json` (ewe-mail's toolkit); `project-map/.vault/vault-check.sh` green.
 
 ## Status
 
