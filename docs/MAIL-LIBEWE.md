@@ -305,8 +305,11 @@ Limits kept: Blitz cannot be stopped inside a layout, so a thread given up on ru
 end (CPU, its memory) — the caps bound that to seconds; nothing limits how many such threads
 run at once (one per body given up on). Without the public suffix list a shared host's users
 (`*.github.io`) count as one site in a sentence (a one-word address keeps the stricter rule).
-A body shown as text is laid out as plain text on the UI thread with no size limit of its own
-(as a plain mail is) — a separate item.
+A body shown as text was laid out as plain text on the UI thread with no size limit of its own
+(as a plain mail was): both are cut at `find::plain::SHOWN_TEXT` (256 KiB, after a line) with a
+line saying the rest is left out, and a folded message's line (`glance`) reads only its first
+words (`tests/bombs.rs`: a 10 MB plain body and one shown as text; 3.2 s laid out in a debug
+build, the window's whole view).
 
 Noted, not changed: "Always for <sender>" keys on the From address, which a sender can spoof
 (inherited from 0.1.0: a spoofed From can borrow a trusted sender's pictures permission). The
@@ -472,6 +475,11 @@ three slices:
   would have tried (and could hang its web process). Nesting deeper than 200 levels loses its
   tags (its text stays); `<style>`s past 512 KiB or 4 000 rules together lose their later rules
   (whole rules; the body stays).
+- **A text past 256 KiB** (a plain mail, or a body shown as its text) shows its first 256 KiB,
+  cut after a line, and the line "The rest of this message is too long to show here." under
+  it; the find, the selection and Ctrl+C see what is shown (0.1.0's WebKit laid out all of it).
+  The text is shaped on the UI thread, so this bounds the window's work to ~0.3 MB whatever the
+  mail; a reply quotes and a forward carries the whole text, as before.
 - **Drafts** live in the app's own state file; 0.1.0's (WebKit localStorage) are imported once,
   read-only, at the first start. A message waiting out Undo stays in the drafts file until it
   has gone (a close or a crash mid-way loses nothing); Undo while another message is being

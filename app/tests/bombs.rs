@@ -16,6 +16,7 @@ use ewe_mail::body::prepare::{self, MAX_RULES, MAX_TEXT_BYTES, Paper};
 use ewe_mail::body::worker::{self, Cancel};
 use ewe_mail::body::{Stage, TILE_CSS};
 use ewe_mail::demo::Params;
+use ewe_mail::find::plain::{SHOWN_TEXT, TOO_LONG, shown_text};
 
 /// One test at a time: the painter is the process's.
 fn serial() -> std::sync::MutexGuard<'static, ()> {
@@ -597,4 +598,78 @@ fn an_address_among_words_asks_before_it_opens() {
         !run.log.iter().any(|m| matches!(m, Message::Link(_))),
         "nothing opened before the answer"
     );
+}
+
+/// A plain body of 10 MB (or a body shown as its text: the same widget) was
+/// shaped and wrapped whole on the UI thread, and a folded message's line
+/// read all of its words on every frame. The window shows the first
+/// SHOWN_TEXT of it and a line saying the rest is left out; the find sees
+/// what is shown.
+#[test]
+fn a_ten_megabyte_text_shows_its_first_part() {
+    let _one = serial();
+    let core = core();
+    let mut run = Runner::new();
+    let (mut a, demo) = started(Params::default(), &mut run, &core);
+    run.send(&mut a, &core, Message::Open(gmail("t-gh")));
+    run.run(&mut a, &core, SOON, |a| {
+        a.open.as_ref().is_some_and(|o| !o.loading)
+    });
+    let line = "a line of a very long letter, as plain as it gets\n";
+    let text = format!(
+        "early bird\n{}late bird\n",
+        line.repeat(10 * 1024 * 1024 / line.len())
+    );
+    {
+        let o = a.open.as_mut().unwrap();
+        let m = o.messages.last_mut().unwrap();
+        m.html = None;
+        m.text = text.clone();
+        m.id = "993".into();
+        // an older message, folded to its line, as long
+        let mut older = m.clone();
+        older.id = "994".into();
+        older.unread = false;
+        o.messages.insert(0, older);
+    }
+    let m = a.open.as_ref().unwrap().messages.last().unwrap().clone();
+    let shown = shown_text(&m);
+    assert!(shown.len() <= SHOWN_TEXT && shown.ends_with('\n'));
+    assert!(shown.starts_with("early bird\n"));
+
+    let t = Instant::now();
+    let mut ui = ewe::test::dark().app(&a, &core);
+    assert!(ui.has_text(TOO_LONG), "the line under the text");
+    drop(ui);
+    let took = t.elapsed();
+    eprintln!("laid out in {took:?}");
+    assert!(took < Duration::from_secs(60), "{took:?}");
+
+    // the find sees what is shown: "bird" once, never the one past the cut
+    run.send(&mut a, &core, Message::Find(ewe_mail::find::Msg::Open));
+    run.send(
+        &mut a,
+        &core,
+        Message::Find(ewe_mail::find::Msg::Query("bird".into())),
+    );
+    run.settle(&mut a, &core, Duration::from_millis(200));
+    assert_eq!(ewe_mail::find::count(&a).1, 1);
+
+    // a body shown as its text (too big to lay out) is cut the same way
+    {
+        let o = a.open.as_mut().unwrap();
+        let m = o.messages.last_mut().unwrap();
+        m.html = Some(format!("<p>{}</p>", "a".repeat(MAX_TEXT_BYTES + 1)));
+    }
+    let t = a.paint_bodies();
+    run.push(t);
+    run.run(&mut a, &core, SOON, |a| {
+        a.bodies.get("993").is_some_and(|b| b.failed.is_some())
+    });
+    assert_eq!(a.bodies["993"].failed, Some(Why::TooBig));
+    let mut ui = ewe::test::dark().app(&a, &core);
+    assert!(ui.has_text("Shown as text"));
+    assert!(ui.has_text(TOO_LONG));
+    drop(ui);
+    assert!(demo.pictures_asked().is_empty());
 }

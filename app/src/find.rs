@@ -321,7 +321,7 @@ fn all(app: &MailApp) -> Vec<(String, Found<'_>)> {
                 _ => Found::Waiting,
             }
         } else {
-            Found::Plain(f.plain_matches(&m.id, &m.text))
+            Found::Plain(f.plain_matches(&m.id, plain::shown_text(m)))
         };
         out.push((m.id.clone(), found));
     }
@@ -628,7 +628,7 @@ fn plain_text<'a>(app: &'a MailApp, id: &str) -> Option<&'a str> {
         .messages
         .iter()
         .find(|m| m.id == id && !app.shows_html(m))
-        .map(|m| m.text.as_str())
+        .map(plain::shown_text)
 }
 
 pub fn update(app: &mut MailApp, msg: Msg) -> Task<Message> {
@@ -682,8 +682,9 @@ pub fn update(app: &mut MailApp, msg: Msg) -> Task<Message> {
                 return Task::none();
             };
             if !app.shows_html(m) {
-                let a = matches(&m.text, &from.0).get(i).map(|r| r.start);
-                let b = matches(&m.text, &to.0).get(j).map(|r| r.end);
+                let text = plain::shown_text(m);
+                let a = matches(text, &from.0).get(i).map(|r| r.start);
+                let b = matches(text, &to.0).get(j).map(|r| r.end);
                 let (Some(anchor), Some(focus)) = (a, b) else {
                     return Task::none();
                 };

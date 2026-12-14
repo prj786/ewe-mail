@@ -36,14 +36,48 @@ use crate::app::{MailApp, Message};
 /// How far the pointer moves, pressed on a link, before it selects instead.
 const DRAG_SLOP: f32 = 4.0;
 
+/// The most of a message's text the window lays out (a plain mail, or a
+/// body shown as its text): the paragraph is shaped and wrapped on the UI
+/// thread, all of it at once, so a 10 MB letter would hold the window for
+/// seconds and its memory for good. What is past it is left out with a line
+/// that says so ([`TOO_LONG`]); the find, the selection and the copy see
+/// what is shown.
+pub const SHOWN_TEXT: usize = 256 * 1024;
+
+/// How far back from [`SHOWN_TEXT`] the cut looks for a line's end.
+const CUT_AT_LINE: usize = 4 * 1024;
+
+/// The line under a text cut at [`SHOWN_TEXT`].
+pub const TOO_LONG: &str = "The rest of this message is too long to show here.";
+
+/// The part of `text` the window shows, and whether some was left out: all
+/// of it up to [`SHOWN_TEXT`], else the first [`SHOWN_TEXT`] bytes cut after
+/// the last line's end near the limit (or at a character's edge). A slice:
+/// nothing is copied or scanned past the limit.
+pub fn shown(text: &str) -> (&str, bool) {
+    if text.len() <= SHOWN_TEXT {
+        return (text, false);
+    }
+    let end = text.floor_char_boundary(SHOWN_TEXT);
+    let from = text.floor_char_boundary(end.saturating_sub(CUT_AT_LINE));
+    let end = text[from..end].rfind('\n').map_or(end, |i| from + i + 1);
+    (&text[..end], true)
+}
+
+/// The text a message shows (see [`shown`]).
+pub fn shown_text(m: &Mail) -> &str {
+    shown(&m.text).0
+}
+
 /// The message's plain text: selectable, its find matches lit.
 pub fn view<'a>(app: &'a MailApp, m: &'a Mail) -> ewe::Element<'a, Message> {
     let t = ewe::theme::tokens();
-    let (marks, current) = super::plain_marks(app, &m.id, &m.text);
+    let text = shown_text(m);
+    let (marks, current) = super::plain_marks(app, &m.id, text);
     let id = m.id.clone();
     Element::new(Plain {
         id: super::body_id(&m.id),
-        text: &m.text,
+        text,
         size: t.size.font_md,
         line_height: t.size.line_lg,
         marks,
@@ -462,5 +496,42 @@ impl<M> Widget<M, ewe::Theme, ewe::Renderer> for Plain<'_, M> {
         let b = layout.bounds();
         operation.text(None, b, self.text);
         operation.custom(Some(&self.id), b, tree.state.downcast_mut::<State>());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_up_to_the_limit_is_shown_whole() {
+        assert_eq!(shown("short"), ("short", false));
+        let full = "a".repeat(SHOWN_TEXT);
+        assert_eq!(shown(&full), (full.as_str(), false));
+    }
+
+    #[test]
+    fn a_longer_text_is_cut_after_a_line_near_the_limit() {
+        let line = "a line of a very long letter, as plain as it gets\n";
+        let text = line.repeat(10 * 1024 * 1024 / line.len());
+        let (cut, more) = shown(&text);
+        assert!(more);
+        assert!(cut.len() <= SHOWN_TEXT, "{}", cut.len());
+        assert!(cut.len() > SHOWN_TEXT - line.len(), "{}", cut.len());
+        assert!(cut.ends_with('\n'));
+        assert!(text.starts_with(cut));
+    }
+
+    #[test]
+    fn a_text_with_no_line_end_near_the_limit_is_cut_between_letters() {
+        // three bytes a letter: the limit falls inside one
+        let text = "ქ".repeat(SHOWN_TEXT);
+        let (cut, more) = shown(&text);
+        assert!(more);
+        assert!(cut.len() <= SHOWN_TEXT && cut.len() > SHOWN_TEXT - 3);
+        assert!(cut.chars().all(|c| c == 'ქ'));
+        // a line's end far before the limit is not looked for
+        let text = format!("first\n{}", "b".repeat(2 * SHOWN_TEXT));
+        assert_eq!(shown(&text).0.len(), SHOWN_TEXT);
     }
 }

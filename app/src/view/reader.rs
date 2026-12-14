@@ -20,6 +20,7 @@ use mail_core::types::{AttachmentInfo, Message as Mail, Person};
 
 use super::{Look, clip, icon_btn, line, style};
 use crate::app::{BodyMsg, MailApp, Mark, MenuOpen, Message};
+use crate::find::plain;
 use crate::{body, compose, layout};
 
 /// The conversation's scroll (Escape, the keys: back to its top on open).
@@ -194,8 +195,26 @@ fn details<'a>(app: &'a MailApp, m: &'a Mail) -> Element<'a, Message> {
 
 /// A plain-text body: `pre-wrap`, its web links as links; selectable and
 /// searched by the find (the find slice's widget: [`crate::find::plain`]).
+/// Past [`plain::SHOWN_TEXT`] the rest is left out, and a line says so.
 fn plain<'a>(app: &'a MailApp, m: &'a Mail) -> Element<'a, Message> {
-    crate::find::plain::view(app, m)
+    let body = plain::view(app, m);
+    if !plain::shown(&m.text).1 {
+        return body;
+    }
+    let s = ewe::theme::tokens().size;
+    column![
+        body,
+        line(
+            plain::TOO_LONG,
+            s.font_s,
+            s.line_s,
+            Weight::Normal,
+            TextClass::Muted
+        )
+    ]
+    .spacing(s.space_s)
+    .width(Length::Fill)
+    .into()
 }
 
 /// An HTML body on its paper (`.paper`): the painted tiles; while the first

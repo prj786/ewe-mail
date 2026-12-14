@@ -157,12 +157,20 @@ pub fn file_icon(mime: &str, name: &str) -> &'static str {
 /// A message's text as one line, at most `max` characters (a collapsed
 /// message's glance, a row's snippet).
 pub fn glance(text: &str, max: usize) -> String {
-    text.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(max)
-        .collect()
+    // word by word, stopping at `max`: a folded message's line is drawn on
+    // every frame, and its text may be megabytes
+    let mut out = String::new();
+    let mut n = 0;
+    for (i, word) in text.split_whitespace().enumerate() {
+        for c in (i > 0).then_some(' ').into_iter().chain(word.chars()) {
+            if n == max {
+                return out;
+            }
+            out.push(c);
+            n += 1;
+        }
+    }
+    out
 }
 
 // ── search ──────────────────────────────────────────────────────────────
@@ -958,6 +966,14 @@ mod tests {
             "\"Abashidze, Nino\" <n@e.org>"
         );
         assert_eq!(glance("  a\n\n b  c ", 4), "a b ");
+        assert_eq!(glance("  a\n\n b  c ", 5), "a b c");
+        assert_eq!(glance("  a\n\n b  c ", 9), "a b c");
+        assert_eq!(glance("ქართული ენა", 9), "ქართული ე");
+        assert_eq!(glance("", 3), "");
+        assert_eq!(glance("word", 0), "");
+        // megabytes in, only the first words read
+        let big = "word ".repeat(2_000_000);
+        assert_eq!(glance(&big, 9), "word word");
     }
 
     // ── writing (tests/mail.test.js) ────────────────────────────────────
