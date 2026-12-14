@@ -53,6 +53,9 @@ pub enum Step {
 pub enum LinkShot {
     /// Its address at the reader's bottom left.
     Hover,
+    /// The same with a long phishing host: the host whole, the path cut
+    /// (re-review 6).
+    HoverLong,
     /// "Open this link?" — as if its text said `paypal.com`.
     Ask,
 }
@@ -68,6 +71,12 @@ pub fn link(app: &mut MailApp, id: &str, k: LinkShot) {
     match k {
         LinkShot::Hover => {
             b.hover = Some(l.href.clone());
+            b.hover_text = Some(l.text.clone());
+        }
+        LinkShot::HoverLong => {
+            b.hover = Some(
+                "https://woolweekly.example.secure-login.account-verify.billing-update.evil.example/issue-42/read?utm_source=newsletter&utm_medium=email&utm_campaign=december".into(),
+            );
             b.hover_text = Some(l.text.clone());
         }
         LinkShot::Ask => {
@@ -201,6 +210,8 @@ pub fn step(scene: &str) -> Option<Step> {
         // the review's finding 5 (new: 0.1.0 showed no address, asked nothing)
         "link-hover" => open("t-wool", Some(Step::Link(LinkShot::Hover))),
         "link-ask" => open("t-wool", Some(Step::Link(LinkShot::Ask))),
+        // re-review 6: a long host is never cut, only its path
+        "link-hover-long" => open("t-wool", Some(Step::Link(LinkShot::HoverLong))),
         // a body too big to lay out: its text and a note
         "html-too-big" => Some(Step::Open(
             key(W, "Newsletters", "w-heavy"),

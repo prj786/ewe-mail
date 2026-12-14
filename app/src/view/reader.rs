@@ -7,6 +7,7 @@
 
 use ewe::iced::alignment::{Horizontal, Vertical};
 use ewe::iced::font::Weight;
+use ewe::iced::widget::text::Wrapping;
 use ewe::iced::widget::{
     Column, Row, button as iced_button, column, container, row, scrollable, space, stack, text,
 };
@@ -784,7 +785,9 @@ fn conversation<'a>(app: &'a MailApp, one_pane: bool) -> Element<'a, Message> {
         .width(Length::Fill)
         .height(Length::Fill);
     // where the link under the pointer goes (a browser's status bubble):
-    // the address a mail's words or button hide
+    // the address a mail's words or button hide — its site always whole
+    // (wrapped if it must), only the path after it ending in "…"
+    // (body::link::bubble)
     let hovered = msgs
         .iter()
         .find_map(|m| app.bodies.get(&m.id).and_then(|b| b.hover.clone()));
@@ -792,13 +795,16 @@ fn conversation<'a>(app: &'a MailApp, one_pane: bool) -> Element<'a, Message> {
         Some(href) => stack![
             conv,
             container(
-                container(clip(
-                    href,
-                    s.font_xs,
-                    s.line_xs,
-                    Weight::Normal,
-                    TextClass::Secondary
-                ))
+                container(
+                    line(
+                        body::link::bubble(&href),
+                        s.font_xs,
+                        s.line_xs,
+                        Weight::Normal,
+                        TextClass::Secondary
+                    )
+                    .wrapping(Wrapping::WordOrGlyph)
+                )
                 .padding(Padding::from([s.space_xxs, s.space_s]))
                 .max_width(s.panel_lg)
                 .class(ewe::theme::Container::Tooltip),

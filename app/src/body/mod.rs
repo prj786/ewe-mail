@@ -28,6 +28,7 @@
 
 pub mod engine;
 pub mod gate;
+pub mod link;
 pub mod prepare;
 pub mod text;
 pub mod view;
@@ -41,6 +42,7 @@ use mail_core::pictures::Pictures;
 
 pub use engine::Why;
 use engine::{LinkBox, Piece, Tile};
+pub use link::deceptive;
 use text::Rect;
 use worker::Cancel;
 
@@ -436,46 +438,6 @@ impl Body {
     }
 }
 
-/// Does a link's text name another web host than the one it goes to (`<a
-/// href="https://evil.example">paypal.com</a>`)? `Some((said, goes))` — the
-/// host its text names and the one it opens — when the text is itself an
-/// address (one word with a host in it) and the href's host is neither that
-/// host nor under it (`www.` aside). A link of words ("Read the issue")
-/// says nothing to compare.
-pub fn deceptive(text: &str, href: &str) -> Option<(String, String)> {
-    let goes = url::Url::parse(href.trim()).ok()?;
-    if !matches!(goes.scheme(), "http" | "https") {
-        return None;
-    }
-    let host = |u: &url::Url| {
-        u.host_str()
-            .map(|h| h.trim_start_matches("www.").to_ascii_lowercase())
-    };
-    let real = host(&goes)?;
-    let t = text
-        .trim()
-        .trim_end_matches(['.', ',', ';', ':', ')', '!', '?']);
-    if t.is_empty() || t.contains(char::is_whitespace) || t.contains('@') && !t.contains('/') {
-        return None;
-    }
-    let said = if t.contains("://") {
-        url::Url::parse(t).ok()
-    } else {
-        url::Url::parse(&format!("http://{t}")).ok()
-    };
-    let said = said.as_ref().and_then(host)?;
-    // a host: a dot and a top level of letters ("Click", "v1.2" are not)
-    let tld = said.rsplit('.').next().unwrap_or("");
-    if !said.contains('.')
-        || tld.len() < 2
-        || !tld.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
-    {
-        return None;
-    }
-    let same = real == said || real.ends_with(&format!(".{said}"));
-    (!same).then_some((said, real))
-}
-
 /// Keep the painted tiles of all `bodies` within `budget` bytes: the tiles
 /// farthest from their body's view go first; those in view and in the
 /// margin stay whatever they weigh.
@@ -516,35 +478,6 @@ pub fn evict(bodies: &mut HashMap<String, Body>, budget: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_link_whose_text_is_another_address_is_found_out() {
-        let d = |t: &str, h: &str| deceptive(t, h);
-        assert_eq!(
-            d("paypal.com", "https://evil.example/login"),
-            Some(("paypal.com".into(), "evil.example".into()))
-        );
-        assert_eq!(
-            d(
-                "https://www.paypal.com/signin",
-                "https://paypal.com.evil.example/x"
-            ),
-            Some(("paypal.com".into(), "paypal.com.evil.example".into()))
-        );
-        // a look-alike letter: the text's host is punycode, not the href's
-        assert!(d("p\u{0430}ypal.com", "https://paypal.com/").is_some());
-        // the same host, a subdomain of it, www., or words: nothing to ask
-        assert_eq!(
-            d("woolweekly.example", "https://www.woolweekly.example/42"),
-            None
-        );
-        assert_eq!(d("shop.example", "https://links.shop.example/c?u=1"), None);
-        assert_eq!(d("Read the issue", "https://evil.example/"), None);
-        assert_eq!(d("Unsubscribe", "https://evil.example/"), None);
-        assert_eq!(d("v1.2", "https://evil.example/"), None);
-        assert_eq!(d("ana@lomidze.studio", "mailto:ana@lomidze.studio"), None);
-        assert_eq!(d("paypal.com", "mailto:x@evil.example"), None);
-    }
 
     fn tile(index: usize, bytes: usize) -> Tile {
         Tile {

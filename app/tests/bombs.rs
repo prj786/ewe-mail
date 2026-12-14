@@ -540,3 +540,61 @@ fn a_thin_picture_is_judged_alike_either_way_up() {
     // empty 2 px block; a full-width 1 px bar is a line like the others
     assert_eq!(fetch, want);
 }
+
+/// Re-review 6 (LOW): "Sign in at paypal.com" going to another site opened
+/// at once — only a text that was itself an address was held to the href.
+/// An address among words asks first now (through the window, as a
+/// person's press); the bubble's site part of a long host is whole.
+#[test]
+fn an_address_among_words_asks_before_it_opens() {
+    let _one = serial();
+    let core = core();
+    let mut run = Runner::new();
+    let (mut a, _demo) = started(Params::default(), &mut run, &core);
+    run.send(&mut a, &core, Message::Open(gmail("t-gh")));
+    run.run(&mut a, &core, SOON, |a| {
+        a.open.as_ref().is_some_and(|o| !o.loading)
+    });
+    let evil = "https://paypal.com.secure-login.account-verify.billing-update.evil.example/signin?session=1";
+    {
+        let o = a.open.as_mut().unwrap();
+        let m = o.messages.last_mut().unwrap();
+        m.html = Some(cleaned(&format!(
+            r#"<p><a href="{evil}">Sign in at paypal.com</a> to keep your account.</p>"#
+        )));
+        m.id = "993".into();
+    }
+    run.push(a.paint_bodies());
+    run.run(&mut a, &core, SOON, |a| {
+        a.bodies.get("993").is_some_and(|b| b.stage == Stage::Ready)
+    });
+    let l = a.bodies["993"].links.first().cloned().expect("a link box");
+    let at = ewe::iced::Point::new(l.x + l.w / 2.0, l.y + l.h / 2.0);
+    let body = |m| Message::Body("993".into(), m);
+    use ewe_mail::app::BodyMsg;
+    run.send(&mut a, &core, body(BodyMsg::Moved(at)));
+    assert_eq!(a.bodies["993"].hover.as_deref(), Some(evil));
+    let (site, rest) = ewe_mail::body::link::site_and_rest(evil);
+    assert_eq!(
+        site,
+        "https://paypal.com.secure-login.account-verify.billing-update.evil.example"
+    );
+    assert_eq!(rest, "/signin?session=1");
+    assert_eq!(
+        ewe_mail::body::link::bubble(evil),
+        evil,
+        "short enough: all of it"
+    );
+    run.send(&mut a, &core, body(BodyMsg::Press));
+    let ask = a.link_ask.clone().expect("asked");
+    assert_eq!(ask.said, "paypal.com");
+    assert_eq!(
+        ask.goes,
+        "paypal.com.secure-login.account-verify.billing-update.evil.example"
+    );
+    run.settle(&mut a, &core, Duration::from_millis(100));
+    assert!(
+        !run.log.iter().any(|m| matches!(m, Message::Link(_))),
+        "nothing opened before the answer"
+    );
+}
