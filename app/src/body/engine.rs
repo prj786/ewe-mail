@@ -94,7 +94,8 @@ pub const MAX_BODY_BYTES: usize = 32 << 20;
 /// Why a body is shown as its text instead of as designed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Why {
-    /// More than [`super::prepare::MAX_ELEMENTS`] elements, or more than
+    /// More than [`super::prepare::MAX_ELEMENTS`] elements, more than
+    /// [`super::prepare::MAX_TEXT_BYTES`] of text, or more than
     /// [`MAX_BODY_BYTES`]: never laid out.
     TooBig,
     /// The painter failed on it (a panic in Blitz, caught): not tried again
@@ -251,7 +252,9 @@ impl Live {
             return (None, Piece::Failed(Why::TooBig));
         }
         let prepared = super::prepare::prepare(&job.body, &job.paper, job.show);
-        if prepared.elements > super::prepare::MAX_ELEMENTS {
+        if prepared.elements > super::prepare::MAX_ELEMENTS
+            || prepared.text > super::prepare::MAX_TEXT_BYTES
+        {
             return (None, Piece::Failed(Why::TooBig));
         }
         let gate = Arc::new(Gate::new(job.pictures.clone(), prepared.fonts.clone()));
@@ -305,10 +308,9 @@ impl Live {
 
     /// About what this document holds in memory (bytes): its decoded
     /// pictures twice (Blitz's copy and the painter's), its elements, its
-    /// text. The painter keeps documents within a budget of these.
+    /// laid-out text. The painter keeps documents within a budget of these.
     pub fn weight(&self) -> usize {
-        let pictures = self.gate.pixels().saturating_mul(8) as usize;
-        pictures + self.prepared.elements * 2048 + self.prepared.html.len() * 4
+        weigh(self.gate.pixels(), &self.prepared)
     }
 
     /// The document (for hit tests, selection, find), scrolled to its top:
@@ -397,6 +399,20 @@ impl Live {
             asked,
         }
     }
+}
+
+/// What a laid-out text costs a byte: ~100 bytes measured resident (3 MB
+/// of words: 290 MB), ~150 at the peak while a tile is painted; counted at
+/// 200. The DOM's own strings are a few bytes a byte of HTML.
+pub const TEXT_WEIGHT: usize = 200;
+
+/// The weight of a document whose pictures decode to `pixels`.
+pub fn weigh(pixels: u64, p: &Prepared) -> usize {
+    let pictures = pixels.saturating_mul(8) as usize;
+    pictures
+        .saturating_add(p.elements.saturating_mul(2048))
+        .saturating_add(p.html.len().saturating_mul(4))
+        .saturating_add(p.text.saturating_mul(TEXT_WEIGHT))
 }
 
 /// What the laid-out document says about its pictures.
@@ -541,4 +557,31 @@ fn collect_links(doc: &BaseDocument) -> Vec<LinkBox> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_document_weighs_its_laid_out_text() {
+        let paper = super::super::prepare::Paper {
+            paper: "#ffffff".into(),
+            ink: "#111111".into(),
+            pad: 16.0,
+        };
+        // the review's 8 M words weighed 96 MB and peaked at 3.6 GB; a
+        // tenth of them must weigh at least what it holds (~100 B a byte)
+        let words = format!("<p>{}</p>", "ab ".repeat(800_000));
+        let p = super::super::prepare::prepare(&words, &paper, false);
+        assert_eq!(p.text, 2_400_000);
+        assert!(weigh(0, &p) >= 2_400_000 * 150, "{}", weigh(0, &p));
+        // two such documents pass the painter's budget: the older goes
+        assert!(2 * weigh(0, &p) > super::super::worker::DOCS_BUDGET);
+        // a newsletter weighs a few MB
+        let mail = include_str!("../../demo/marketing.html");
+        let p = super::super::prepare::prepare(mail, &paper, false);
+        assert!(p.text < 64 << 10, "{}", p.text);
+        assert!(weigh(0, &p) < 16 << 20, "{}", weigh(0, &p));
+    }
 }

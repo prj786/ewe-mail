@@ -75,6 +75,13 @@ pub const MAX_DEPTH: usize = 200;
 /// runs in one paragraph overflowed Parley's style table.
 pub const MAX_ELEMENTS: usize = 25_000;
 
+/// The most text a body may have to be laid out as designed (bytes between
+/// its tags, entities as written); beyond it the window shows the
+/// message's text. A laid-out text costs ~100 bytes a byte (~150 while a
+/// tile is painted): 8 M words (24 MB) peaked at 3.6 GB. Past ~1 MB the
+/// painted body is already cut at `engine::MAX_TILES` at a reading width.
+pub const MAX_TEXT_BYTES: usize = 2 << 20;
+
 /// The most bytes of CSS a body's `<style>` elements keep together; past
 /// it their rules are dropped (whole rules, the body stays). A newsletter's
 /// stylesheet is a few to a few dozen KB.
@@ -95,6 +102,8 @@ pub struct Prepared {
     pub flattened: usize,
     /// Bytes of `<style>` dropped past [`MAX_STYLE_BYTES`] / [`MAX_RULES`].
     pub css_dropped: usize,
+    /// Bytes of text between the tags (raw-text elements' aside).
+    pub text: usize,
     /// The web pictures to fetch once the person allows them (trackers left
     /// out), in document order, each once.
     pub pictures: Vec<String>,
@@ -112,6 +121,7 @@ impl std::fmt::Debug for Prepared {
             .field("elements", &self.elements)
             .field("flattened", &self.flattened)
             .field("css_dropped", &self.css_dropped)
+            .field("text", &self.text)
             .field("pictures", &self.pictures.len())
             .field("fonts", &self.fonts.len())
             .field("trackers", &self.trackers.len())
@@ -130,6 +140,7 @@ pub fn prepare(cleaned: &str, paper: &Paper, show: bool) -> Prepared {
         elements: tamed.elements,
         flattened: tamed.flattened,
         css_dropped: tamed.css_dropped,
+        text: tamed.text,
         ..Prepared::default()
     };
     let body = pictures(&tamed.html, show, &mut out);
@@ -341,6 +352,8 @@ pub struct Tamed {
     pub flattened: usize,
     /// Bytes of `<style>` content dropped.
     pub css_dropped: usize,
+    /// Bytes of text between the tags.
+    pub text: usize,
 }
 
 const VOID: &[&str] = &[
@@ -376,13 +389,16 @@ pub fn tame(html: &str) -> Tamed {
         rules: MAX_RULES,
     };
     let mut css_dropped = 0usize;
+    let mut text = 0usize;
     let mut i = 0;
     while i < b.len() {
         let Some(lt) = html[i..].find('<').map(|n| i + n) else {
             out.push_str(&html[i..]);
+            text += html.len() - i;
             break;
         };
         out.push_str(&html[i..lt]);
+        text += lt - i;
         let rest = &html[lt..];
         let next = b.get(lt + 1).copied().unwrap_or(0);
         // a comment, a doctype, a processing instruction: as they are
@@ -472,6 +488,7 @@ pub fn tame(html: &str) -> Tamed {
         elements,
         flattened,
         css_dropped,
+        text,
     }
 }
 

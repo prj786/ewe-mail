@@ -12,7 +12,7 @@ use common::*;
 use ewe::iced::futures::StreamExt;
 use ewe_mail::Message;
 use ewe_mail::body::engine::{self, Job, MAX_TILES, Piece, Why};
-use ewe_mail::body::prepare::{self, MAX_RULES, Paper};
+use ewe_mail::body::prepare::{self, MAX_RULES, MAX_TEXT_BYTES, Paper};
 use ewe_mail::body::worker::{self, Cancel};
 use ewe_mail::body::{Stage, TILE_CSS};
 use ewe_mail::demo::Params;
@@ -464,4 +464,23 @@ fn the_window_shows_a_body_too_slow_to_lay_out_as_its_text() {
         assert!(t.elapsed() < Duration::from_secs(60), "still stuck");
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Re-review 3 (MED): 8 M words (24 MB, under the 32 MB body limit) were
+/// laid out — 3.6 GB at the peak — while the painter weighed the document
+/// at 96 MB. A body with more than MAX_TEXT_BYTES of text is shown as its
+/// text now, before Blitz parses it (the body is already clean's shape).
+#[test]
+fn eight_million_words_are_shown_as_text() {
+    let _one = serial();
+    let t = Instant::now();
+    let raw = format!("<p>{}</p>", "ab ".repeat(8_000_000));
+    assert!(matches!(ended(&paint(raw)), Piece::Failed(Why::TooBig)));
+    // one word just past the limit, the same
+    let raw = format!("<p>{}</p>", "a".repeat(MAX_TEXT_BYTES + 1));
+    assert!(matches!(ended(&paint(raw)), Piece::Failed(Why::TooBig)));
+    assert!(t.elapsed() < Duration::from_secs(30), "{:?}", t.elapsed());
+    // a long letter is laid out as before
+    let raw = format!("<p>{}</p>", "word ".repeat(20_000));
+    assert!(matches!(ended(&paint(raw)), Piece::Done { .. }));
 }
