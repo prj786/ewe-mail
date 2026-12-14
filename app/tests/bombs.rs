@@ -511,3 +511,32 @@ fn an_alt_holding_the_src_url_does_not_take_its_blank() {
     assert_eq!(fetch, &vec![format!("{u}/d.png")]);
     assert!(asked);
 }
+
+/// Re-review 5 (LOW): a 1 × 400 picture was a tracker but a 400 × 1 was not
+/// — the paper's `img{height:auto}` drops the height attribute, so only
+/// the width was judged. An axis left `auto` beside a length is judged by
+/// the laid-out box now (pictures off: the blank keeps the declared box).
+#[test]
+fn a_thin_picture_is_judged_alike_either_way_up() {
+    let _one = serial();
+    let u = "http://127.0.0.1:1";
+    // the review's thin.html, and pixels made by a stylesheet on one axis
+    let raw = format!(
+        r#"<style>.px{{width:1px}}.bar{{height:1px}}</style><img src="{u}/thin2.png" width="1" height="400"><img src="{u}/wide.png" width="400" height="1"><img src="{u}/ok.png" width="40" height="40"><img class="px" src="{u}/px.png" width="40" height="40"><div class="bar" style="background:url({u}/bar.png)"></div><div style="width:2px;background:url({u}/dot.png)"></div>"#
+    );
+    let pieces = paint(cleaned(&raw));
+    let Piece::Done { fetch, .. } = ended(&pieces) else {
+        panic!("{:?}", ended(&pieces));
+    };
+    let mut fetch = fetch.clone();
+    fetch.sort();
+    let mut want: Vec<String> = ["bar.png", "ok.png", "thin2.png", "wide.png"]
+        .iter()
+        .map(|f| format!("{u}/{f}"))
+        .collect();
+    want.sort();
+    // 1 × 400 and 400 × 1 alike (lines, fetched once allowed); a picture a
+    // stylesheet makes 1 px wide is 1 × 1 as laid out (a tracker), as is an
+    // empty 2 px block; a full-width 1 px bar is a line like the others
+    assert_eq!(fetch, want);
+}

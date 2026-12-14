@@ -444,12 +444,23 @@ fn laid_pictures(doc: &BaseDocument, listed: usize) -> Laid {
         };
         // judged by the computed width and height (a stylesheet's
         // `width:1px`), never by a box that came out small for another
-        // reason (a percentage in a shrinking cell, a picture prepare hid)
+        // reason (a percentage in a shrinking cell, a picture prepare hid);
+        // an axis left `auto` beside a length takes the laid-out box's (the
+        // paper's `img{height:auto}` drops the height attribute: 1 × 400
+        // and 400 × 1 are judged alike, both by their boxes)
         let small = node.primary_styles().is_some() && {
             let style = node.layout_style();
             let size = taffy::CoreStyle::size(&style);
+            let boxed = &*el.name.local == "img"
+                || node.display_style().is_some_and(|d| !d.is_inline_flow());
+            let laid = node.final_layout().size;
+            let (w, h) = match (size.width.into_option(), size.height.into_option()) {
+                (Some(w), None) if boxed && size.height.is_auto() => (Some(w), Some(laid.height)),
+                (None, Some(h)) if boxed && size.width.is_auto() => (Some(laid.width), Some(h)),
+                wh => wh,
+            };
             taffy::CoreStyle::box_generation_mode(&style) == taffy::BoxGenerationMode::None
-                || super::prepare::tiny(size.width.into_option(), size.height.into_option())
+                || super::prepare::tiny(w, h)
         };
         if &*el.name.local == "img" {
             let attr = |n: &str| {
