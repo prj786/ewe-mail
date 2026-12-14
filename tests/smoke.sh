@@ -3,11 +3,11 @@
 # print one JSON line and exit 0 (rule 5); neither opens a window or goes
 # on the network.
 #
-#   tests/smoke.sh [path-to-binary]      default: src-tauri/target/release/ewe-mail-app
+#   tests/smoke.sh [path-to-binary]      default: target/release/ewe-mail-app
 set -euo pipefail
 cd "$(dirname "$0")/.."
-bin="${1:-src-tauri/target/release/ewe-mail-app}"
-[ -x "$bin" ] || { echo "no binary at $bin — build it with: npm run tauri build -- --no-bundle" >&2; exit 2; }
+bin="${1:-target/release/ewe-mail-app}"
+[ -x "$bin" ] || { echo "no binary at $bin — build it with: cargo build --release --locked -p ewe-mail-app" >&2; exit 2; }
 fail=0
 ok()   { echo "ok    $1"; }
 bad()  { echo "FAIL  $1"; fail=1; }

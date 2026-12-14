@@ -17,10 +17,14 @@ jobs:
     container: archlinux:base-devel
     steps:
       - name: Install build dependencies
+        # rust ships cargo on Arch; git fetches libewe (a git dependency);
+        # fontconfig is linked (Blitz's system fonts) and found by pkgconf;
+        # base-devel's C compiler builds the bundled SQLite and aws-lc;
+        # github-cli is for the release upload. libewe opens Wayland and
+        # xkbcommon with dlopen, so no other runtime library is needed to
+        # build. A cold build is Blitz/Stylo-heavy: 20-30 min on a runner.
         run: |
-          pacman -Syu --noconfirm --needed \
-            git nodejs npm rust openssl pkgconf github-cli \
-            webkit2gtk-4.1 gtk3 librsvg
+          pacman -Syu --noconfirm --needed git rust pkgconf fontconfig github-cli
 
       - name: Check out the tag
         uses: actions/checkout@v4

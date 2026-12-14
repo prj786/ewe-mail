@@ -1,0 +1,4 @@
+html{color-scheme:light;background:{paper}}
+body{margin:0;padding:{pad}px;background:{paper};color:{ink};font-family:system-ui, sans-serif;font-size:15px;line-height:1.5;overflow-wrap:anywhere}
+img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}
+blockquote{margin:0 0 0 .5em;padding-left:.75em;border-left:2px solid #ccc}

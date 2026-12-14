@@ -27,19 +27,27 @@ ewe-mail-app --status | --version    one JSON line
 
 A crash says why in the journal: `journalctl -t ewe-mail-app -p crit`.
 
-The plan and the contracts between the pieces: `docs/PLAN.md`.
+A native ewe window since 0.2.0-beta: built on
+[libewe](https://github.com/prj786/libewe) (ewe's toolkit on iced), a mail's
+HTML drawn by [Blitz](https://github.com/DioxusLabs/blitz) on the CPU behind
+one gate that asks the web for nothing until you say Show — no web view, one
+process. The plan and the contracts between the pieces: `docs/PLAN.md`; the
+port from 0.1's Tauri build (the tag `tauri-final`): `docs/MAIL-LIBEWE.md`.
 
 ## Build
 
 ```
-npm ci
-npm test && npm run build
-(cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)
-npm run tauri build -- --no-bundle        # → src-tauri/target/release/ewe-mail-app
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+(cd app && cargo ewe lint)                         # libewe's devkit: tokens only
+tests/mail.sh                                      # the back end against stand-ins
+cargo build --release --locked -p ewe-mail-app     # → target/release/ewe-mail-app
 tests/smoke.sh
 ```
 
-UI work without Tauri: `npm run dev`, then `http://localhost:5178/?mock=1`.
+UI work on the demo's mail: `target/release/ewe-mail-app --demo`;
+screenshots of every scene: `scripts/shots.sh` (headless, in cage).
 
-MIT. Geist and Geist Mono are OFL (`src/assets/GEIST-LICENSE`); the icons are
-Lucide (ISC, `src/assets/LUCIDE-LICENSE`).
+MIT. Geist and Geist Mono are OFL (`packaging/licenses/GEIST-LICENSE`); the
+icons are Lucide (ISC, `packaging/licenses/LUCIDE-LICENSE`).

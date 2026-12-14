@@ -1,0 +1,62 @@
+[package]
+name = "ewe-mail-app"
+version = "0.2.0-beta"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/prj786/ewe-mail"
+# Blitz 0.3.0-beta.7 needs 1.96 (docs/SPIKE-HTML.md on the spike branch)
+rust-version = "1.96"
+description = "ewe Mail — your mail: Gmail and any other account, in one inbox"
+publish = false
+
+[lib]
+name = "ewe_mail"
+path = "src/lib.rs"
+
+# The binary = App::ID = the Wayland app id (StartupWMClass in the desktop
+# entry: the dock, focus-or-launch), the single-instance bus name
+# (org.ewe.ewe_mail_app), the journal tag and the state folder. The name 0.1's
+# Tauri build had: /usr/bin/ewe-mail is the core's CLI (ewe's), so the window
+# is ewe-mail-APP.
+[[bin]]
+name = "ewe-mail-app"
+path = "src/main.rs"
+
+[dependencies]
+libewe = { git = "https://github.com/prj786/libewe", rev = "ddb04cb4fd30043422001a48ac46e2c2338c9cb1" }
+mail-core = { path = "../crates/mail-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "time", "rt", "rt-multi-thread", "macros"] }
+# The HTML body (decision 2026-12-13): Blitz without its shell — Stylo styles,
+# Taffy lays out, Parley shapes, painted on the CPU by vello_cpu into tiles a
+# libewe view scrolls. No network of its own: every request goes through the
+# app's gate (body/gate.rs). Pinned exactly: a beta that moves fast. `floats`
+# is off upstream by default; mail needs it.
+blitz-dom = { version = "=0.3.0-beta.7", default-features = false, features = ["svg", "woff", "system-fonts", "floats"] }
+blitz-html = "=0.3.0-beta.7"
+blitz-paint = { version = "=0.3.0-beta.7", default-features = false, features = ["svg"] }
+blitz-traits = "=0.3.0-beta.7"
+# Blitz's text layout: a body's selection and the find's boxes come from
+# Parley's selection geometry (body/text.rs); the same version Blitz uses.
+parley = { version = "=0.14.0", default-features = false, features = ["std"] }
+# The computed width/height of a laid-out element (a picture or a
+# background a stylesheet makes a pixel is a tracker): Blitz's own Taffy.
+taffy = { version = "=0.16.1", default-features = false, features = ["std", "grid"] }
+anyrender = "0.16"
+anyrender_vello_cpu = "0.20"
+data-url = "0.3"
+url = "2"
+# Dates as the page's Intl wrote them (the list's times, a message's date),
+# from the same CLDR data; the local zone (jiff). As ewe Settings does.
+icu_datetime = "2"
+icu_calendar = "2"
+icu_locale_core = "2"
+jiff = "1"
+# Drafts of 0.1.0 (compose): WebKit's localStorage is SQLite, read once from
+# a private copy. The engine's own (mail-core: the cache), so nothing new.
+rusqlite = { version = "0.43", features = ["bundled"] }
+
+[dev-dependencies]
+libewe = { git = "https://github.com/prj786/libewe", rev = "ddb04cb4fd30043422001a48ac46e2c2338c9cb1", features = ["test-utils"] }
+iced_runtime = "0.14"

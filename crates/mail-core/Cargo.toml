@@ -1,0 +1,39 @@
+# ewe Mail's back end (docs/MAIL-LIBEWE.md): the engine that was 0.1's
+# src-tauri/src (accounts, IMAP/SMTP, Gmail, MIME, the HTML cleaner, threads,
+# the cache, settings, the launch), with no UI toolkit in it; the window (app/)
+# stands on it. Edition 2021 as it was written; the version is the app's.
+[package]
+name = "mail-core"
+version = "0.2.0-beta"
+description = "ewe Mail's back end: accounts, IMAP/SMTP, Gmail, MIME, the cleaner, the cache"
+authors = ["scubba"]
+license = "MIT"
+edition = "2021"
+publish = false
+
+[lib]
+name = "mail_core"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+futures-util = "0.3"
+base64 = "0.22"
+
+# The mail crates — docs/PLAN.md §4.1. One TLS stack (rustls with aws-lc-rs,
+# Mozilla's roots) for IMAP, SMTP and Gmail's REST.
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
+tokio-rustls = "0.26"
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12", "logging"] }
+webpki-roots = "1"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "hostname", "pool", "tokio1", "tokio1-rustls", "aws-lc-rs", "webpki-roots"] }
+mail-parser = "1"
+ammonia = "4"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "query", "http2"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+# An SVG picture is parsed (as the painter parses it: Blitz's usvg is on
+# roxmltree 0.21) to refuse one that loads pictures of its own (pictures.rs).
+roxmltree = "0.21"
+rand = "0.10"
