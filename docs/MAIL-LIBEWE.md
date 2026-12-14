@@ -221,15 +221,29 @@ body/view.rs    the paper widget: tiles in view only, marks in their own layer (
                   before images within one layer), links on release, press/drag/double/triple/
                   Shift+click, which part is in view
 body/prepare.rs + `tame` (nesting ≤ MAX_DEPTH 200, elements counted: > MAX_ELEMENTS 25 000 →
-                  its text), trackers ≤ 3 px, URLs parsed as the painter parses them,
-                  `data-ewe-pic` ties an <img> to its URL
-body/engine.rs  + `Why` (TooBig | Broke) / `Piece::Failed`; the fetch list from the laid-out
+                  its text; text counted: > MAX_TEXT_BYTES 2 MiB → its text; the <style>s
+                  together ≤ MAX_STYLE_BYTES 512 KiB and MAX_RULES 4 000, whole rules, the
+                  rest dropped), trackers ≤ 3 px, URLs parsed as the painter parses them,
+                  `data-ewe-pic` ties an <img> to its URL; `attr_at` reads a tag attribute
+                  by attribute (the src is spliced by its own byte range)
+body/engine.rs  + `Why` (TooBig | Broke | Slow) / `Piece::Failed`; the fetch list from the laid-out
                   DOM (`laid_pictures`: <img>s not tiny by computed style + backgrounds on shown,
-                  not-tiny elements); the height held to MAX_TILES; `Live::weight`
+                  not-tiny elements; an axis computed `auto` beside a length judged by the
+                  laid-out box); the height held to MAX_TILES; `Live::weight` = `weigh`
+                  (pictures × 8 + elements × 2 KB + HTML × 4 + text × TEXT_WEIGHT 200)
 body/gate.rs    + every picture sized by its header first (`mail_core::pictures::sniff`): ≤ 4096²,
                   ≤ DOC_PIXELS per document, known formats only; fonts compared as parsed URLs
+body/link.rs    `deceptive` (a one-word address: that host or under it; an address among
+                  words: the same registrable domain), `site_and_rest` / `bubble` (the hover
+                  bubble: the site whole, the path cut)
 body/worker.rs  + STACK 256 MiB, catch_unwind per command, a fresh painter after a panic or a
-                  death, documents within DOCS_BUDGET 384 MB
+                  death, documents within DOCS_BUDGET 384 MB; the queue shared (PAINTER +
+                  condvars), each answer a `Reply` the watchdog can take: a command past
+                  SLOW (5 s; a minute unoptimised) → its asker `Failed(Slow)`, the queue to
+                  a fresh painter, the slow thread abandoned (its answers go nowhere)
+mail-core       pictures::`svg_draws_alone`: an SVG parsed (roxmltree 0.21, as usvg parses it)
+                  and refused with an `image`/`feImage` element (any prefix, namespace, case)
+                  or a `data:` href, or when it does not parse
 view/mod.rs     + `rule()`: THE 1px border-subtle rule (the reader's head, the find bar, the
                   compact rail's accounts, compose's fields) — no module builds its own
 ```
@@ -272,6 +286,27 @@ Each finding has a regression test built from the review probe's crafted inputs.
 | 8 LOW-MED | `height: calc(1px / 0)` → an infinite layout into iced | the height is held to `MAX_TILES` tiles, non-finite link boxes dropped | `bc14e0c` | `tests/bombs.rs` |
 | 9 LOW | the close hold wrote the drafts file once, at the end (a kill → a sent message kept as unsent → sent twice) | written after each message that went | `f4272ff` | `tests/compose.rs` (a spy back end reads the file at each send) |
 | 10 LOW | `~/.cache/ewe-mail` 0755, `mail.sqlite` 0644 | folder and `open/` 0700, the database and its `-wal`/`-shm` 0600, narrowed on open (shared mail-core: the Tauri build on this branch too) | `f4272ff` | `cache.rs` |
+
+### The re-review's fixes (Fable re-review of `7e58a2f`: 1 HIGH, 2 MED, 3 LOW — all fixed)
+
+Each has a regression test in `app/tests/bombs.rs` built from the re-review probe's inputs
+(kept tiny: headers, not decoded bombs).
+
+| # | finding | the fix | commit | test |
+|---|---|---|---|---|
+| 1 HIGH | `shown_safely` searched the text for `<image`: `<svg:svg xmlns:svg=…><svg:image xlink:href="data:image/png;…">` passed and Blitz decoded the 8000² PNG in it (523 MB from a 60 KB mail, charged to no budget) | `pictures::svg_draws_alone`: the SVG parsed (roxmltree 0.21, UTF-8, entities expanded, ≤ 200 000 nodes) and refused when it does not parse, has an `image`/`feImage` element by local name (any prefix/namespace/case) or any `href` to `data:` — the gate (`data:` and fetched) and the fetcher both | `83b6781` | mail-core (10 spellings; the fetcher against a 127.0.0.1 listener), bombs.rs (as `<img>` data: and as a fetched picture) |
+| 2 MED | a 4 MB `<style>` (200 000 rules) × 5 000 divs: 37.8 s in one layout, the queue (a Forget, the next message) behind it, no deadline | `tame` keeps ≤ 512 KiB / 4 000 rules of `<style>` (whole rules; quotes end at a newline as in CSS, so none hide rules); a watchdog gives up on a command past `SLOW`: `Failed(Why::Slow)` → shown as text, the queue to a fresh painter, the stuck thread's answers taken (`Reply`) | `338190a` | bombs.rs: the review's input lays out (2.0 s, debug); a stalled layout answered in ~0.3 s while a Forget and the next body are served, nothing it made lands; the window shows it as text |
+| 3 MED | 8 M words (24 MB) laid out at 3.6 GB while weighed at 96 MB | > `MAX_TEXT_BYTES` 2 MiB of text → `TooBig` before parsing (3 MB measured 290 MB resident, 470 MB peak; ~1 MB already fills MAX_TILES); `weigh` counts text × 200 | `37a7135` | bombs.rs (8 M words, one 2 MiB+1 word), engine (weight) |
+| 4 LOW | `tag.replacen(src, …, 1)` put the blank into an `alt`/`title` holding the same URL; the web URL stayed in `src` and the painter asked for it with pictures off | `attr_at` reads the tag as HTML does and returns the value's range; the src is spliced by it | `4067b2f` | prepare, bombs.rs (pictures off: nothing asked) |
+| 5 LOW | a 1×400 `<img>` was a tracker, a 400×1 not (the paper's `img{height:auto}` drops the height attribute) | an axis computed `auto` beside a length takes the laid-out box's (an `<img>` or a non-inline box; with pictures off the blank keeps the declared box) | `cfcbe7c` | bombs.rs (the review's thin.html, stylesheet pixels) |
+| 6 LOW | the hover bubble ellipsised a long host away; "Sign in at paypal.com" → evil host opened at once | `link::bubble`: the site whole, the path after it cut (one text that wraps); `deceptive` also holds every plain address among words (a scheme, `www.`, a path, or a known top level) to the href's registrable domain | `c113a58` | link (16 cases), bombs.rs through the window; shot `link-hover-long` |
+
+Limits kept: Blitz cannot be stopped inside a layout, so a thread given up on runs to its own
+end (CPU, its memory) — the caps bound that to seconds; nothing limits how many such threads
+run at once (one per body given up on). Without the public suffix list a shared host's users
+(`*.github.io`) count as one site in a sentence (a one-word address keeps the stricter rule).
+A body shown as text is laid out as plain text on the UI thread with no size limit of its own
+(as a plain mail is) — a separate item.
 
 Noted, not changed: "Always for <sender>" keys on the From address, which a sender can spoof
 (inherited from 0.1.0: a spoofed From can borrow a trusted sender's pictures permission). The
@@ -412,8 +447,10 @@ three slices:
   pictures shown, the theme) clears the selection.
 - **Links open on release**, not on press, so text inside a link can be selected.
 - **A link's address shows** at the conversation's bottom left while the pointer is on it (0.1.0
-  showed none), and **a link whose text is itself another address** ("paypal.com" going to
-  evil.example) asks "Open this link?" first (review finding 5; `link-hover`, `link-ask`).
+  showed none) — its site always whole, only the path cut — and **a link whose text is itself
+  another address** ("paypal.com" going to evil.example), or names another site among its words
+  ("Sign in at paypal.com"), asks "Open this link?" first (review finding 5, re-review 6;
+  `link-hover`, `link-hover-long`, `link-ask`).
 - **Pictures only when the person says so** (Show, Always for the sender, Always show pictures).
   0.1.0 (and this port before the review) loaded them at once for a message its text scan
   thought had none — a scan that CSS escapes and stray spaces fool; the bar now also shows when
@@ -429,10 +466,12 @@ three slices:
   says more than 4096 × 4096 px, a format that cannot be sized from its header (AVIF, TIFF, ICO,
   …), an SVG with pictures of its own, or past two such per message stays blank. A list of
   known tracker hosts: later (open question 4).
-- **A body too big or too odd to lay out** (> 25 000 elements or > 32 MB, or one the painter
-  failed on) is shown as its text under "Shown as text" (`html-too-big`) — 0.1.0's WebKit
+- **A body too big or too odd to lay out** (> 25 000 elements, > 2 MiB of text or > 32 MB,
+  one the painter failed on, or one it gave up on after 5 s) is shown as its text under
+  "Shown as text" (`html-too-big`) — 0.1.0's WebKit
   would have tried (and could hang its web process). Nesting deeper than 200 levels loses its
-  tags (its text stays).
+  tags (its text stays); `<style>`s past 512 KiB or 4 000 rules together lose their later rules
+  (whole rules; the body stays).
 - **Drafts** live in the app's own state file; 0.1.0's (WebKit localStorage) are imported once,
   read-only, at the first start. A message waiting out Undo stays in the drafts file until it
   has gone (a close or a crash mid-way loses nothing); Undo while another message is being
@@ -539,6 +578,14 @@ three slices:
   `node.layout_style()` + `taffy::CoreStyle::size` gives the declared lengths
   (`Dimension::into_option`). Stylo's `clone_display` is a trait method the app can't name: use
   `CoreStyle::box_generation_mode`.
+- **Blitz cannot be stopped inside a layout** (no cancellation in Stylo/Taffy/Parley): the
+  watchdog abandons the thread instead — its `Reply`s taken, its documents dropped on its own
+  thread when it ends (a Blitz document is not `Send`). A test stalls a layout with
+  `engine::stall_next_layout` and lowers the limit with `worker::set_slow_limit`.
+- **The paper's `img{height:auto}` drops an `<img>`'s height attribute** from the computed
+  style (author CSS beats a presentational hint): judge an `auto` axis by the laid-out box.
+- **An SVG is judged by parsing it, never by searching it**: `<svg:image>`, a default namespace
+  on the element or an entity hide the name from a string search; usvg resolves them.
 - **A caught panic still logs**: libewe's panic hook writes the crit journal line before
   `catch_unwind` returns — `journalctl -t ewe-mail-app -p crit` shows a painter panic even
   though the window lived.
@@ -818,3 +865,10 @@ pin moves), `ewe-facts.json` (ewe-mail's toolkit); `project-map/.vault/vault-che
   `cargo ewe lint`, `cargo check` in `src-tauri` green. Next: the lead's decisions (open
   questions 1, 3, 4, 7–10), a Fable re-review of the fixes, then Phase 4 only when the owner
   says.
+- 2026-12-14, **the re-review's fixes** (Fable re-review of `7e58a2f`: 1 HIGH, 2 MED, 3 LOW):
+  `83b6781`, `338190a`, `37a7135`, `4067b2f`, `cfcbe7c`, `c113a58` (the table under "The
+  re-review's fixes"); `roxmltree` 0.21 added to mail-core (both locks). `cargo fmt --check`,
+  `clippy --workspace --all-targets -D warnings`, `cargo test --workspace --locked` (mail-core
+  67 + e2e; app 35 unit + bombs 15, compose 15, find 9, flows 12, privacy 4, settings 12,
+  together 4), `cargo ewe lint`, `cargo check` in `src-tauri` green. Next: a look at the
+  fixes by the reviewer, then the lead's decisions and Phase 4 only when the owner says.
