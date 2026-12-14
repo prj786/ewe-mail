@@ -42,20 +42,35 @@ fn job(body: String, show: bool) -> Job {
 
 /// Paint on the real painter thread; every piece until the paint ends.
 fn paint(body: String) -> Vec<Piece> {
+    paint_job(job(body, false))
+}
+
+fn paint_job(job: Job) -> Vec<Piece> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
         .unwrap();
     rt.block_on(async {
-        let s = worker::paint(
-            job(body, false),
-            worker::next_generation(),
-            Cancel::default(),
-        );
+        let s = worker::paint(job, worker::next_generation(), Cancel::default());
         tokio::time::timeout(Duration::from_secs(120), s.collect::<Vec<_>>())
             .await
             .expect("the painter answered")
     })
+}
+
+/// Bytes as a `data:` URL's percent-encoded payload.
+fn pct(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("%{b:02X}")).collect()
+}
+
+/// The header of a PNG that says `w` × `h` (all the checks read; the
+/// review's real files were 62 KB and 470 KB).
+fn png_header(w: u32, h: u32) -> Vec<u8> {
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    png.extend_from_slice(&w.to_be_bytes());
+    png.extend_from_slice(&h.to_be_bytes());
+    png.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    png
 }
 
 fn ended(p: &[Piece]) -> &Piece {
@@ -149,17 +164,16 @@ fn a_panic_in_the_painter_is_caught_and_the_painter_starts_again() {
 fn a_picture_that_would_decode_to_gigabytes_stays_blank() {
     let _one = serial();
     // the header of a PNG of 11 000 × 11 000 (a 470 KB file says this)
-    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
-    png.extend_from_slice(&11_000u32.to_be_bytes());
-    png.extend_from_slice(&11_000u32.to_be_bytes());
-    png.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    let png = png_header(11_000, 11_000);
     // four different pictures (one URL is asked for once)
     let imgs: String = (0..4u8)
         .map(|i| {
             let mut b = png.clone();
             b.push(i);
-            let data: String = b.iter().map(|b| format!("%{b:02X}")).collect();
-            format!("<img src=\"data:image/png,{data}\" width=\"100\" height=\"100\" alt=\"{i}\">")
+            format!(
+                "<img src=\"data:image/png,{}\" width=\"100\" height=\"100\" alt=\"{i}\">",
+                pct(&b)
+            )
         })
         .collect();
     let t = Instant::now();
@@ -271,4 +285,50 @@ fn the_window_shows_a_body_too_big_to_lay_out_as_its_text() {
     run.settle(&mut a, &core, Duration::from_millis(200));
     assert_eq!(ewe_mail::find::count(&a).1, 2);
     assert!(demo.pictures_asked().is_empty());
+}
+
+/// Re-review 1 (HIGH): an SVG whose `<image>` hides behind a namespace
+/// prefix (`<svg:image>`) passed a string search, and Blitz decoded the
+/// 8000 × 8000 PNG inside it (523 MB from a 60 KB mail, charged to no
+/// budget). The SVG is parsed now: refused as an `<img>`'s `data:` and as a
+/// picture fetched from the web; an SVG of shapes is still drawn.
+#[test]
+fn an_svg_whose_picture_hides_behind_a_prefix_stays_blank() {
+    let _one = serial();
+    let bomb = format!(
+        r#"<svg:svg xmlns:svg="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100" height="100"><svg:image width="100" height="100" xlink:href="data:image/png,{}"/></svg:svg>"#,
+        pct(&png_header(8000, 8000))
+    );
+    let shapes = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="red"/></svg>"#;
+    let img = |svg: &str| {
+        format!(
+            r#"<img src="data:image/svg+xml,{}" width="100" height="100">"#,
+            pct(svg.as_bytes())
+        )
+    };
+    let pieces = paint(cleaned(&format!("{}{}", img(&bomb), img(shapes))));
+    let Piece::Done { log, .. } = ended(&pieces) else {
+        panic!("{:?}", ended(&pieces));
+    };
+    assert_eq!(
+        log.refused,
+        vec!["data:…"],
+        "the bomb refused, the shapes drawn"
+    );
+
+    // the same SVG fetched (pictures shown): the gate refuses it too
+    let u = "https://img.example/bomb.svg";
+    let mut j = job(
+        cleaned(&format!(r#"<img src="{u}" width="100" height="100">"#)),
+        true,
+    );
+    j.pictures
+        .0
+        .insert(u.into(), std::sync::Arc::new(bomb.into_bytes()));
+    let pieces = paint_job(j);
+    let Piece::Done { log, .. } = ended(&pieces) else {
+        panic!("{:?}", ended(&pieces));
+    };
+    assert_eq!(log.refused, vec![u]);
+    assert!(log.answered.is_empty());
 }

@@ -183,21 +183,58 @@ pub fn sniff(b: &[u8]) -> (Kind, Option<(u32, u32)>) {
 }
 
 /// May the painter decode this picture? A format it draws whose header
-/// declares at most [`MAX_PIXELS`]; an SVG that embeds no picture of its own
-/// (its `<image>`s would be decoded with no check) and declares no more;
-/// never a format we cannot size first.
+/// declares at most [`MAX_PIXELS`]; an SVG that parses, loads no picture of
+/// its own ([`svg_draws_alone`]: its pictures would be decoded with no
+/// check) and declares no more; never a format we cannot size first.
 pub fn shown_safely(b: &[u8]) -> bool {
     match sniff(b) {
         (Kind::Other | Kind::Font, _) => false,
         (Kind::Svg, size) => {
-            let text = String::from_utf8_lossy(b).to_ascii_lowercase();
-            !text.contains("<image")
-                && !text.contains("<feimage")
-                && size.is_none_or(|(w, h)| u64::from(w) * u64::from(h) <= MAX_PIXELS)
+            size.is_none_or(|(w, h)| u64::from(w) * u64::from(h) <= MAX_PIXELS)
+                && svg_draws_alone(b)
         }
         (_, Some((w, h))) => w > 0 && h > 0 && u64::from(w) * u64::from(h) <= MAX_PIXELS,
         (_, None) => false,
     }
+}
+
+/// The most XML nodes an SVG may have to be checked (and so drawn).
+pub const SVG_NODES: u32 = 200_000;
+
+/// Does this SVG draw without loading a picture of its own? It is parsed
+/// as the painter parses it (roxmltree, UTF-8, a DTD's entities expanded —
+/// roxmltree refuses entity loops and billion laughs), and refused when it
+/// does not parse, or when any element is an `image` or `feImage` — by its
+/// local name, whatever prefix or namespace it was written with
+/// (`<svg:image>` is the painter's `<image>`) — or any `href` (plain,
+/// `xlink:` or another prefix) names a `data:` URL. A string search cannot
+/// do this: a prefix, an entity or a default namespace hides the element's
+/// name from it.
+pub fn svg_draws_alone(b: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(b) else {
+        return false;
+    };
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: true,
+        nodes_limit: SVG_NODES,
+        ..Default::default()
+    };
+    let Ok(doc) = roxmltree::Document::parse_with_options(text, options) else {
+        return false;
+    };
+    let loads = |n: &roxmltree::Node| {
+        let name = n.tag_name().name();
+        name.eq_ignore_ascii_case("image")
+            || name.eq_ignore_ascii_case("feimage")
+            || n.attributes().any(|a| {
+                a.name().eq_ignore_ascii_case("href")
+                    && a.value()
+                        .trim_start()
+                        .get(..5)
+                        .is_some_and(|s| s.eq_ignore_ascii_case("data:"))
+            })
+    };
+    !doc.descendants().any(|n| n.is_element() && loads(&n))
 }
 
 /// The pixels a picture decodes to, as its header says (0 when unknown or
@@ -320,6 +357,97 @@ mod tests {
             !shown_safely(b"\0\0\0\x1cftypavif"),
             "a format we cannot size first"
         );
+    }
+
+    /// The re-review's SVGs: each spelling of a picture inside an SVG that a
+    /// string search missed (`<svg:image>`) or could miss, all refused; an
+    /// SVG that draws only shapes passes.
+    #[test]
+    fn an_svg_that_loads_a_picture_is_refused_however_it_is_spelled() {
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAH0AAAB9AAgGAAAA";
+        let x = r#"xmlns:xlink="http://www.w3.org/1999/xlink""#;
+        let refused = [
+            // the review's: the SVG namespace behind a prefix
+            format!(
+                r#"<svg:svg xmlns:svg="http://www.w3.org/2000/svg" {x} width="100" height="100"><svg:image width="100" height="100" xlink:href="{png}"/></svg:svg>"#
+            ),
+            // the plain spelling, href and xlink:href, and another prefix
+            // bound to xlink
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" {x}><image xlink:href="{png}"/></svg>"#
+            ),
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:l="http://www.w3.org/1999/xlink"><image l:href="{png}"/></svg>"#
+            ),
+            // a default namespace declared on the picture itself
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg"><g><image xmlns="http://www.w3.org/2000/svg" href="{png}"/></g></svg>"#
+            ),
+            // a filter's picture, in a pattern, upper case
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg"><filter id="f"><feImage href="{png}"/></filter></svg>"#
+            ),
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg"><pattern id="p"><IMAGE href="{png}"/></pattern></svg>"#
+            ),
+            // the picture written by an entity the DTD declares
+            format!(
+                r#"<!DOCTYPE svg [<!ENTITY p "<image href='{png}'/>">]><svg xmlns="http://www.w3.org/2000/svg">&p;</svg>"#
+            ),
+            // a data: URL on any element (a <use> pointing out of the file)
+            format!(r#"<svg xmlns="http://www.w3.org/2000/svg"><use href=" DATA:{png}"/></svg>"#),
+            // what does not parse is not drawn
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><g></svg>"#.to_string(),
+            // entities that expand without end
+            r#"<!DOCTYPE svg [<!ENTITY a "&b;"><!ENTITY b "&a;">]><svg xmlns="http://www.w3.org/2000/svg">&a;</svg>"#.to_string(),
+        ];
+        for svg in &refused {
+            assert_eq!(sniff(svg.as_bytes()).0, Kind::Svg, "{svg}");
+            assert!(!shown_safely(svg.as_bytes()), "drawn: {svg}");
+        }
+        // not UTF-8 (the painter takes UTF-8 only)
+        assert!(!shown_safely(
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"><desc>\xff</desc></svg>"
+        ));
+        // shapes, a local <use>, a gradient, text: drawn
+        for svg in [
+            r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="40" height="40"><defs><linearGradient id="g"><stop offset="0"/></linearGradient><rect id="r" width="4" height="4"/></defs><use xlink:href="#r"/><rect width="40" height="40" fill="url(#g)"/><text>image</text></svg>"##,
+            r#"<?xml version="1.0"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><circle r="4"/></svg>"#,
+        ] {
+            assert!(shown_safely(svg.as_bytes()), "refused: {svg}");
+        }
+    }
+
+    /// The fetcher holds a picture it fetched to the same check: an SVG
+    /// with a picture in it is never handed on (a listener on 127.0.0.1).
+    #[tokio::test]
+    async fn a_fetched_svg_with_a_picture_of_its_own_is_dropped() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let bomb = r#"<svg:svg xmlns:svg="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100" height="100"><svg:image xlink:href="data:image/png;base64,AAAA"/></svg:svg>"#;
+        let fine = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#;
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                let mut req = vec![0u8; 4096];
+                let n = s.read(&mut req).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&req[..n]).to_string();
+                let body = if req.starts_with("GET /bomb.svg") {
+                    bomb
+                } else {
+                    fine
+                };
+                let res = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: image/svg+xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(res.as_bytes()).await;
+            }
+        });
+        let at = |p: &str| format!("http://127.0.0.1:{port}/{p}");
+        let got = fetch(vec![at("bomb.svg"), at("fine.svg")]).await;
+        assert!(got.get(&at("bomb.svg")).is_none(), "the SVG bomb was kept");
+        assert!(got.get(&at("fine.svg")).is_some(), "a plain SVG is kept");
     }
 
     #[test]
