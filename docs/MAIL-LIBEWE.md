@@ -889,3 +889,23 @@ guard (quads before images within a layer; iced reports no blur; drops on Hyprla
   67 + e2e; app 35 unit + bombs 15, compose 15, find 9, flows 12, privacy 4, settings 12,
   together 4), `cargo ewe lint`, `cargo check` in `src-tauri` green. Next: a look at the
   fixes by the reviewer, then the lead's decisions and Phase 4 only when the owner says.
+- 2026-12-14, **phase 4: the switch → 0.2.0-beta** on `mail/switch` (owner: "yes release everything
+  that are missing, i will test it on my laptop"). `b8d3c12` a plain body / a body shown as text
+  lays out at most its first 256 KiB (`find::plain::SHOWN_TEXT`, cut after a line; "The rest of
+  this message is too long to show here.") and `glance` stops at its limit — `tests/bombs.rs`
+  with a 10 MB body; `6ba0555` main merged (0.1.1's `names_remote` applied to mail-core's
+  `clean.rs`, the Tauri side's `picturesAllowed`/CSP kept until removed); `61c836d` libewe
+  `ddb04cb` (PR #12) + `[patch.crates-io] clipboard_wayland` — tagged **`tauri-final`** (the last
+  commit with the Tauri app); `fed6dcd` the switch (`ewe-mail-app`, src-tauri + the page + npm
+  gone, packaging/icons + licenses, PKGBUILD, release.yml, ci.yml). `cargo fmt --check`, `clippy
+  --workspace --all-targets --locked -D warnings`, `cargo test --workspace --locked` (mail-core 71
+  + e2e; app 38 unit + bombs 16, compose 15, find 9, flows 12, privacy 4, settings 12, together
+  4), `cargo ewe lint` (ddb04cb), `tests/mail.sh` green; CI green on the PR. The package built as
+  release.yml builds it (podman `archlinux:base-devel`, `git archive HEAD`, `makepkg -d` as a
+  non-root user, 2 jobs on 2 CPUs, the box at load ~8): **17 min 07 s** cold, a 15.3 MB package
+  (binary 35.1 MB; NEEDED libfontconfig, libgcc_s, libm, libc); the packaged `--version`
+  (`{"name":"ewe-mail-app",…,"toolkit":"libewe 0.1.0-alpha.1","version":"0.2.0-beta"}`),
+  `--status` in a throwaway HOME (`{"accounts":[],"ok":true}`) and `tests/smoke.sh` pass; one
+  headless `--shot=heavy` in cage: window 391 ms, the newsletter's first tiles 524 ms, PSS 57 MB at
+  +3 s (niced on the busy box). Not done: the VM pass (the owner tests on his laptop) and the
+  vault (the lead's).
