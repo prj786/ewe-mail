@@ -1,5 +1,9 @@
 # ewe Mail on libewe — the port (2026-12-13)
 
+> **Switched 2026-12-14: ewe Mail 0.2.0-beta is this app** (`ewe-mail-app`; the Tauri build is
+> at the tag `tauri-final`). Where this file says `ewe-mail-next`, `src-tauri` or the Svelte
+> page, that was before the switch (Status, Phase 4).
+
 Owner, 2026-12-13: "start viewer, mail and player ports too". RFC-014 §6: Mail and Player last.
 ewe Mail (`ewe-mail`, 0.1.0-beta, Tauri + Svelte; preinstalled since ewe 0.51; the Mail plugin
 reads `--inbox`) becomes a native app on libewe. The spike: branch `spike/html-body`
@@ -518,7 +522,7 @@ three slices:
 
 ## Open questions (for the lead; phase 3's state)
 
-1. At the switch the binary and App::ID become **`ewe-mail-app`** (the class is load-bearing:
+1. **Done at the switch.** At the switch the binary and App::ID become **`ewe-mail-app`** (the class is load-bearing:
    dock, focus-or-launch, markLaunch); the journal identifier follows (libewe logs panics under
    App::ID). — Phase 4's checklist assumes yes.
 2. ~~Unsent drafts in WebKit's localStorage: import or let go?~~ **Built** (compose): imported
@@ -532,13 +536,15 @@ three slices:
    built)?
 5. `--version` prints libewe's shape (`name` = App::ID, `product`, `toolkit`, `version`); only
    `tests/smoke.sh` reads it, and it passes after the rename.
-6. `ewe-mail-next` and an installed `ewe-mail-app` share `$XDG_CACHE_HOME/ewe-mail/mail.sqlite`
+6. *(Moot since the switch: one binary.)* `ewe-mail-next` and an installed `ewe-mail-app` share `$XDG_CACHE_HOME/ewe-mail/mail.sqlite`
    (the same engine code, so the same schema) — fine for a dev build on a real account, but the
    two would each run watchers.
 7. **New (phase 3)** — the window now closes at once while held sends finish in the background
    (≤ 130 s, the process lives on without a window); 0.1.0 held the window open. Keep, or hold
    the window as 0.1.0 did?
 8. **New (phase 3)** — the version at the switch: 0.2.0-beta (find in a message is a feature)?
+   **Owner, 2026-12-14: release it** ("yes release everything that are missing, i will test it
+   on my laptop") — 0.2.0-beta.
 9. **New (review)** — release is `panic = "unwind"` (the painter survives a panic in Blitz,
    a beta); a caught panic still writes one crit line to the journal (libewe's hook). Keep?
 10. **New (review)** — "Always for <sender>" keys on the From address, which can be spoofed
@@ -715,6 +721,9 @@ Build: the release build from a cold `target/release` 10 min 25 s (`CARGO_BUILD_
 an app-only change 2 min 33 s (fat LTO). The `fast` profile reuses the spike's seeded build.
 
 ## Phase 4: the switch — checklist
+
+**Done 2026-12-14** on `mail/switch` (Status has the commits) — all but item 4 of *Before*
+(the VM pass: the owner tests 0.2.0-beta on his laptop instead) and the Vault (the lead's).
 
 The merged app is `ewe-mail-next` beside the Tauri build. The switch makes it **`ewe-mail-app`**
 in the same package (`ewe-mail`), with the same contracts (the inventory above). ewe Settings'
