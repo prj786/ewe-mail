@@ -9,7 +9,7 @@ import * as drafts from "./drafts.js";
 import { toast, fail, dismissToast } from "./toast.svelte.js";
 import {
   parseAddresses, replySubject, forwardSubject, replyBody, forwardBody, replyRecipients, replyAllRecipients,
-  withSignature, swapSignature, dedupe, fullName, shortName, emailKey, isMine, peopleLine
+  withSignature, swapSignature, dedupe, fullName, shortName, emailKey, isMine, peopleLine, picturesAllowed
 } from "./mail.js";
 
 export const ROLES = ["inbox", "starred", "sent", "drafts", "archive", "all", "spam", "trash", "important"];
@@ -104,13 +104,9 @@ export const view = {
   },
   isMine: (email) => isMine(email, myEmails),
   names: (people) => peopleLine(people, myEmails),
-  /** may this message load its pictures from the web? */
+  /** may this message load its pictures from the web? only when the person said so (mail.js) */
   picturesAllowed(m) {
-    if (!m || !m.remote) return true;
-    if (app.settings.remote_images === "always") return true;
-    if (m.trusted) return true;
-    if (m.from && app.trusted[emailKey(m.from.email)]) return true;
-    return !!app.shown[m.id];
+    return picturesAllowed(m, { remoteImages: app.settings.remote_images, trusted: app.trusted, shown: app.shown });
   },
   /** is this message shown in full (the newest and the unread ones are, by default) */
   isExpanded(m, i, n) {
