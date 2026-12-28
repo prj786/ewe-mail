@@ -520,6 +520,26 @@ three slices:
   the text clipboard served by libewe's transfer worker), which 0.2.0 pins; before it a drop never
   arrived (Attach always worked). Not yet tried on a real Hyprland desktop.
 
+## 0.3.0: formatting, and a click that opens (2026-12-28)
+
+- **A click on a row opens it.** The list is libewe's virtual list: it takes the press to select,
+  so a `mouse_area` or button inside a row never saw the click (0.2.0-beta: only Enter opened).
+  The list now takes its picks through `.selection(…).on_select(…)`: a click opens, the arrows
+  move the point. A second click on the open row does nothing. A new message being written in the
+  pane is kept as a draft and the mail opens.
+- **The text of a message is still plain text** (`Draft.text`); beside it `Marks`, byte ranges
+  of bold, italic and links (`crates/mail-core/src/rich.rs`), moved with every edit by a diff of the
+  text before and after. Lists ("• ", "1. ") and quotes ("> ") are lines of the text itself, so the
+  plain part of the mail reads as it was written.
+- **What is sent**: no mark, list or quote written → plain text as before; otherwise
+  `multipart/alternative`, the plain text first, then HTML made by `rich::to_html` (escaped; a link
+  only to http, https, mailto or tel). Drafts keep the marks (`drafts.json`: `marks`, optional).
+- **Keys**: Ctrl+B, Ctrl+I, Ctrl+K (link), Ctrl+Shift+7 / 8 / 9 (numbers, bullets, quote), by
+  physical key, so they work on a Georgian layout.
+- **Limits**: no underline — iced's editor draws a colour and a font per range, nothing else, so it
+  could not be shown while writing. cosmic-text 0.15 draws an ASCII word in the one style it starts
+  with: with "Saturday" marked, the comma after it looks bold while writing; the HTML is exact.
+
 ## Open questions (for the lead; phase 3's state)
 
 1. **Done at the switch.** At the switch the binary and App::ID become **`ewe-mail-app`** (the class is load-bearing:

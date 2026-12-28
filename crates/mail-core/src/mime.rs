@@ -358,6 +358,8 @@ pub struct Outgoing {
     pub bcc: Vec<Person>,
     pub subject: String,
     pub text: String,
+    /// The same message formatted, sent beside the text; empty: text only.
+    pub html: String,
     pub in_reply_to: String,
     pub references: Vec<String>,
     /// (file name, mime, bytes)
@@ -422,11 +424,21 @@ pub fn build(o: &Outgoing) -> Result<(Vec<u8>, String), String> {
     if !o.references.is_empty() {
         b = b.references(o.references.join(" "));
     }
+    // formatted: the text and the HTML as alternatives, the reader's choice
+    let rich = (!o.html.is_empty())
+        .then(|| MultiPart::alternative_plain_html(o.text.clone(), o.html.clone()));
     let text = SinglePart::plain(o.text.clone());
     let msg = if o.attachments.is_empty() {
-        b.singlepart(text)
+        match rich {
+            Some(both) => b.multipart(both),
+            None => b.singlepart(text),
+        }
     } else {
-        let mut mp = MultiPart::mixed().singlepart(text);
+        let mixed = MultiPart::mixed();
+        let mut mp = match rich {
+            Some(both) => mixed.multipart(both),
+            None => mixed.singlepart(text),
+        };
         for (name, mime, bytes) in &o.attachments {
             let ct = ContentType::parse(mime)
                 .unwrap_or(ContentType::parse("application/octet-stream").unwrap());
@@ -588,6 +600,7 @@ Hello there\r\n";
             bcc: vec![Person::new("", "hidden@example.org")],
             subject: "Re: Dinner — Friday".into(),
             text: "Yes!\n\n> Are we on?\n".into(),
+            html: String::new(),
             in_reply_to: "<root@example.org>".into(),
             references: vec!["<root@example.org>".into()],
             attachments: vec![("a.txt".into(), "text/plain".into(), b"hello".to_vec())],
@@ -612,6 +625,48 @@ Hello there\r\n";
         assert_eq!(p.attachments[0].info.name, "a.txt");
         assert_eq!(p.attachments[0].data, b"hello");
         assert_eq!(p.message_id, id);
+    }
+
+    #[test]
+    fn a_formatted_message_carries_its_text_and_its_html() {
+        let mut o = Outgoing {
+            from: Person::new("Me", "me@example.org"),
+            to: vec![Person::new("", "nino@example.org")],
+            subject: "გამარჯობა".into(),
+            text: "Bring:\n• milk".into(),
+            html: "<html><body><div>Bring:</div><ul><li><b>milk</b></li></ul></body></html>".into(),
+            ..Outgoing::default()
+        };
+        let kinds = |raw: &[u8]| {
+            let s = String::from_utf8_lossy(raw).to_ascii_lowercase();
+            [
+                "multipart/mixed",
+                "multipart/alternative",
+                "text/plain",
+                "text/html",
+                "application/pdf",
+            ]
+            .map(|k| s.find(&format!("content-type: {k}")))
+        };
+        let (raw, _) = build(&o).unwrap();
+        let [mixed, both, plain, html, _] = kinds(&raw);
+        assert!(mixed.is_none() && both.is_some());
+        assert!(
+            both < plain && plain < html,
+            "the text first, the HTML preferred"
+        );
+        let p = parse(&raw);
+        assert_eq!(p.text.trim(), "Bring:\n• milk");
+        assert!(p.html.unwrap_or_default().contains("<li><b>milk</b></li>"));
+        assert!(p.attachments.is_empty(), "neither part is a file");
+
+        o.attachments = vec![("a.pdf".into(), "application/pdf".into(), b"%PDF".to_vec())];
+        let (raw, _) = build(&o).unwrap();
+        let [mixed, both, plain, html, pdf] = kinds(&raw);
+        assert!(mixed.is_some() && mixed < both && both < plain && plain < html && html < pdf);
+        let p = parse(&raw);
+        assert!(p.html.unwrap_or_default().contains("<b>milk</b>"));
+        assert_eq!(p.attachments.len(), 1);
     }
 
     #[test]

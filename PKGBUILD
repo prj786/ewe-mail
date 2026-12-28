@@ -13,8 +13,8 @@ pkgname=ewe-mail
 # The archive is addressed by the TAG and extracts to <repo>-<tag without the
 # leading v>, so the source URL and the directory below follow _tag, never
 # pkgver. The release workflow rewrites both.
-_tag=v0.2.0-beta
-pkgver=0.2.0beta
+_tag=v0.3.0-beta
+pkgver=0.3.0beta
 pkgrel=1
 pkgdesc="ewe Mail — your mail: Gmail and any other account, in one inbox"
 arch=('x86_64' 'aarch64')
