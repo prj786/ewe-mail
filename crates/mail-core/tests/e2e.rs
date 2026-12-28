@@ -305,6 +305,7 @@ async fn end_to_end() {
         bcc: vec![person("hidden@example.org")],
         subject: "Re: Lunch on Friday?".into(),
         text: "Yes!\n\n> Are we still on for lunch?\n".into(),
+        html: "<html><body><div><b>Yes!</b></div></body></html>".into(),
         reply: Some(ReplyRef {
             account: IMAP.into(),
             folder: "INBOX".into(),
@@ -319,6 +320,7 @@ async fn end_to_end() {
     assert!(eml.contains("In-Reply-To: <lunch-1@example.org>"), "{eml}");
     assert!(eml.contains("References: <lunch-1@example.org>"));
     assert!(eml.contains("Subject: Re: Lunch on Friday?"));
+    assert!(eml.contains("multipart/alternative") && eml.contains("<b>Yes!</b>"));
     assert!(
         !eml.contains("hidden@example.org"),
         "Bcc stays out of the bytes"
@@ -474,6 +476,7 @@ async fn end_to_end() {
         bcc: vec![person("hidden@example.org")],
         subject: "Re: Dinner on Friday".into(),
         text: "Seven then.".into(),
+        html: String::new(),
         reply: Some(ReplyRef {
             account: GMAIL.into(),
             folder: "INBOX".into(),

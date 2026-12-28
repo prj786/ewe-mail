@@ -4,7 +4,8 @@
 //! are dragged over the window, and "Discard this message?".
 
 use ewe::iced::font::Weight;
-use ewe::iced::keyboard::{Key, Modifiers, key::Named};
+use ewe::iced::keyboard::key::{Named, Physical};
+use ewe::iced::keyboard::{Key, Modifiers};
 use ewe::iced::widget::text::Wrapping;
 use ewe::iced::widget::text_editor::{Binding, KeyPress};
 use ewe::iced::widget::{
@@ -14,12 +15,19 @@ use ewe::iced::widget::{
 use ewe::iced::{Alignment, Length, Padding, Pixels};
 use ewe::prelude::*;
 use ewe::theme::{Text as TextClass, bg, color, outline, rounded};
-use ewe::widget::{AvatarSize, avatar, badge, button, dialog, kbd, modal, select, text_field};
+use ewe::widget::{
+    AvatarSize, avatar, badge, button, dialog, kbd, modal, select, text_field, tool, toolbar,
+};
+use mail_core::rich::link_from;
 use mail_core::text::{file_icon, file_size, full_name, initials};
 use mail_core::types::Person;
 
 use super::chips::{below, chips};
-use super::{BODY, Draft, FieldKey, FieldMsg, Msg, SUBJECT, Typed, Which, send_problem};
+use super::format::{Lit, drawn};
+use super::{
+    BODY, Draft, FieldKey, FieldMsg, Format, LINK, LinkMsg, Msg, SUBJECT, Typed, Which,
+    send_problem,
+};
 use crate::app::{MailApp, Message};
 use crate::layout;
 use crate::view::{Look, clip, icon_btn, line, rule, style};
@@ -37,6 +45,104 @@ fn form_key(key: &Key, mods: Modifiers) -> Option<Message> {
         Key::Named(Named::Escape) if mods.is_empty() => Some(c(Msg::Discard)),
         _ => None,
     }
+}
+
+/// The formatting keys, by the letter where the key is (a Georgian layout has
+/// no "b"): Ctrl+B, Ctrl+I, Ctrl+K, and Gmail's Ctrl+Shift+7 / 8 / 9.
+fn format_key(key: &Key, at: Physical, mods: Modifiers) -> Option<Msg> {
+    if !mods.control() || mods.alt() || mods.logo() {
+        return None;
+    }
+    Some(match (key.to_latin(at)?, mods.shift()) {
+        ('b', false) => Msg::Format(Format::Bold),
+        ('i', false) => Msg::Format(Format::Italic),
+        ('k', false) => Msg::Link(LinkMsg::Ask),
+        ('7', true) => Msg::Format(Format::Numbers),
+        ('8', true) => Msg::Format(Format::Bullets),
+        ('9', true) => Msg::Format(Format::Quote),
+        _ => return None,
+    })
+}
+
+/// The formatting tools: lit for what the text at the caret is; the last ones
+/// fold into More when the pane is narrow.
+fn tools<'a>(d: &Draft) -> Element<'a, Message> {
+    let now = d.now();
+    let f = |f: Format| c(Msg::Format(f));
+    toolbar()
+        .size(ControlSize::Sm)
+        .push(
+            tool("bold", "Bold (Ctrl+B)")
+                .selected(now.bold)
+                .on_press(f(Format::Bold)),
+        )
+        .push(
+            tool("italic", "Italic (Ctrl+I)")
+                .selected(now.italic)
+                .on_press(f(Format::Italic)),
+        )
+        .push(
+            tool("link", "Link (Ctrl+K)")
+                .selected(now.link || d.link.is_some())
+                .on_press(c(Msg::Link(LinkMsg::Ask))),
+        )
+        .separator()
+        .push(
+            tool("list", "Bulleted list (Ctrl+Shift+8)")
+                .selected(now.bullets)
+                .on_press(f(Format::Bullets)),
+        )
+        .push(
+            tool("list-ordered", "Numbered list (Ctrl+Shift+7)")
+                .selected(now.numbers)
+                .on_press(f(Format::Numbers)),
+        )
+        .push(
+            tool("text-quote", "Quote (Ctrl+Shift+9)")
+                .selected(now.quote)
+                .on_press(f(Format::Quote)),
+        )
+        .separator()
+        .push(tool("remove-formatting", "Clear formatting").on_press(f(Format::Clear)))
+        .into()
+}
+
+/// Where the link leads, under the text while it is asked.
+fn link_row<'a>(d: &'a Draft) -> Option<Element<'a, Message>> {
+    let ask = d.link.as_ref()?;
+    let l = |m: LinkMsg| c(Msg::Link(m));
+    let s = &ewe::theme::tokens().size;
+    let mut r = row![
+        text_field("Paste or type a link", ask.url.as_str())
+            .id(LINK)
+            .icon("link")
+            .size(ControlSize::Sm)
+            .on_input(move |v| l(LinkMsg::Input(v.into())))
+            .on_submit(l(LinkMsg::Done))
+            .on_escape(l(LinkMsg::Close))
+            .width(Length::Fill),
+        button(if ask.had { "Change" } else { "Add link" })
+            .size(ControlSize::Sm)
+            .on_press_maybe(link_from(&ask.url).map(|_| l(LinkMsg::Done))),
+    ]
+    .spacing(s.space_xs)
+    .align_y(Alignment::Center);
+    if ask.had {
+        r = r.push(
+            button("Remove")
+                .ghost()
+                .size(ControlSize::Sm)
+                .on_press(l(LinkMsg::Remove)),
+        );
+    }
+    r = r.push(icon_btn(
+        "x",
+        "Close (Esc)",
+        ControlSize::Sm,
+        Look::Plain,
+        Some(l(LinkMsg::Close)),
+    ));
+    Some(r.into())
 }
 
 /// `.addr__label`: the field's name, `2 × control-md` wide.
@@ -448,8 +554,12 @@ pub fn view<'a>(app: &'a MailApp, d: &'a Draft) -> Element<'a, Message> {
         .id(BODY)
         .placeholder("Write your message")
         .on_action(|a| c(Msg::Body(Typed(a))))
+        .highlight_with::<Lit>(d.shown.clone(), drawn)
         .key_binding(|press: KeyPress| {
             let m = press.modifiers;
+            if let Some(f) = format_key(&press.key, press.physical_key, m) {
+                return Some(Binding::Custom(c(f)));
+            }
             match &press.key {
                 Key::Named(Named::Enter) if m.control() && !m.shift() && !m.alt() => {
                     Some(Binding::Custom(c(Msg::Send)))
@@ -525,10 +635,27 @@ pub fn view<'a>(app: &'a MailApp, d: &'a Draft) -> Element<'a, Message> {
     })
     .width(Length::Fill);
 
+    // the tools' glyphs line up with the text above them
+    let inset = (s.control_sm - s.icon_sm) / 2.0;
+    let mut format = Column::new().push(tools(d)).spacing(s.space_xs);
+    if let Some(link) = link_row(d) {
+        format = format.push(container(link).padding(Padding {
+            left: inset,
+            ..Padding::ZERO
+        }));
+    }
+    let format = container(format).width(Length::Fill).padding(Padding {
+        top: 0.0,
+        right: s.space_md,
+        bottom: 0.0,
+        left: s.space_md - inset,
+    });
+
     let mut form = Column::new()
         .push(column![head, rule()])
         .push(container(fields).padding(Padding::from([0.0, s.space_md])))
         .push(body)
+        .push(format)
         .spacing(s.space_s)
         .width(Length::Fill);
     if !d.attachments.is_empty() {

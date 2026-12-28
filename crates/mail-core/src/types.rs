@@ -139,6 +139,9 @@ pub struct Draft {
     pub subject: String,
     #[serde(default)]
     pub text: String,
+    /// The same message formatted (`rich::to_html`); empty: plain text only.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub html: String,
     #[serde(default)]
     pub reply: Option<ReplyRef>,
     #[serde(default)]
@@ -199,6 +202,7 @@ impl std::fmt::Debug for Draft {
             .field("cc", &self.cc.len())
             .field("bcc", &self.bcc.len())
             .field("text_len", &self.text.len())
+            .field("html_len", &self.html.len())
             .field("reply", &self.reply.is_some())
             .field("forward", &self.forward)
             .field("attachments", &self.attachments.len())

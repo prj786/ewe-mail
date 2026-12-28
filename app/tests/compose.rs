@@ -18,7 +18,7 @@ use ewe::iced::widget::text_editor::{Action, Edit};
 use ewe::widget::ToastEvent;
 use ewe_mail::Message;
 use ewe_mail::app::Quiet;
-use ewe_mail::compose::{FieldKey, FieldMsg, Mode, Msg, Store, Typed, Which};
+use ewe_mail::compose::{FieldKey, FieldMsg, Format, LinkMsg, Mode, Msg, Store, Typed, Which};
 use ewe_mail::demo::{G, Params, W};
 use mail_core::launch::Launch as Ask;
 use serde_json::{Value, json};
@@ -871,6 +871,299 @@ fn drafts_of_0_1_0_are_imported_once_and_webkit_s_files_are_never_touched() {
 
 // ── privacy ─────────────────────────────────────────────────────────────
 
+// ── formatting ──────────────────────────────────────────────────────────
+
+fn draft(a: &ewe_mail::MailApp) -> &ewe_mail::compose::Draft {
+    a.compose.draft.as_ref().expect("a message")
+}
+
+/// The keys and presses of a person, through the real window.
+fn by_hand(
+    a: &mut ewe_mail::MailApp,
+    core: &ewe::app::Core,
+    run: &mut Runner,
+    f: impl FnOnce(&mut ewe::test::Ui<'_, Message>),
+) {
+    let msgs = {
+        let mut ui = ewe::test::dark().app(a, core);
+        f(&mut ui);
+        ui.messages()
+    };
+    for m in msgs {
+        run.send(a, core, m);
+    }
+}
+
+fn act(a: &mut ewe_mail::MailApp, core: &ewe::app::Core, run: &mut Runner, list: Vec<Action>) {
+    for x in list {
+        run.send(a, core, c(Msg::Body(Typed(x))));
+    }
+}
+
+fn letters(s: &str) -> Vec<Action> {
+    s.chars()
+        .map(|c| {
+            Action::Edit(if c == '\n' {
+                Edit::Enter
+            } else {
+                Edit::Insert(c)
+            })
+        })
+        .collect()
+}
+
+/// The HTML's body of what Send would hand over now.
+fn html(a: &mut ewe_mail::MailApp, core: &ewe::app::Core, run: &mut Runner) -> String {
+    if draft(a).to.is_empty() {
+        run.send(a, core, to(Which::To, "nino@example.org,"));
+    }
+    let id = draft(a).id.clone();
+    run.send(a, core, c(Msg::Send));
+    let h = a.compose.outbox[0].send.html.clone();
+    run.send(a, core, c(Msg::Undo(id)));
+    h.split("<body>")
+        .nth(1)
+        .and_then(|h| h.strip_suffix("</body></html>"))
+        .unwrap_or_default()
+        .replace(" dir=\"auto\"", "")
+}
+
+#[test]
+fn bold_and_italic_are_typed_and_sent() {
+    let core = core();
+    let mut run = Runner::new();
+    let (mut a, _demo) = started(Params::default(), &mut run, &core);
+    run.send(&mut a, &core, c(Msg::New));
+    let motion = ewe::iced::widget::text_editor::Motion::WordLeft;
+    act(&mut a, &core, &mut run, letters("See "));
+    run.send(&mut a, &core, c(Msg::Format(Format::Bold)));
+    assert!(draft(&a).now().bold, "lit before a letter is typed");
+    act(&mut a, &core, &mut run, letters("შაბათს"));
+    run.send(&mut a, &core, c(Msg::Format(Format::Bold)));
+    act(&mut a, &core, &mut run, letters(" at nine"));
+    assert_eq!(draft(&a).text, "See შაბათს at nine");
+    assert_eq!(draft(&a).body.text(), draft(&a).text);
+    // a selection: on, and off again
+    act(&mut a, &core, &mut run, vec![Action::Select(motion)]);
+    run.send(&mut a, &core, c(Msg::Format(Format::Italic)));
+    assert!(draft(&a).now().italic && !draft(&a).now().bold);
+    assert_eq!(
+        html(&mut a, &core, &mut run),
+        "<div>See <b>შაბათს</b> at <i>nine</i></div>"
+    );
+    act(&mut a, &core, &mut run, vec![Action::SelectAll]);
+    run.send(&mut a, &core, c(Msg::Format(Format::Clear)));
+    assert_eq!(
+        html(&mut a, &core, &mut run),
+        "",
+        "plain again: plain text only"
+    );
+}
+
+#[test]
+fn a_word_picked_by_a_double_click_is_formatted_whole() {
+    let core = core();
+    let mut run = Runner::new();
+    let (mut a, _demo) = started(Params::default(), &mut run, &core);
+    run.send(&mut a, &core, c(Msg::New));
+    act(&mut a, &core, &mut run, letters("one two"));
+    act(&mut a, &core, &mut run, vec![Action::SelectWord]);
+    run.send(&mut a, &core, c(Msg::Format(Format::Bold)));
+    assert_eq!(html(&mut a, &core, &mut run), "<div>one <b>two</b></div>");
+}
+
+#[test]
+fn lists_go_on_with_enter_and_end_on_an_empty_item() {
+    let core = core();
+    let mut run = Runner::new();
+    let (mut a, _demo) = started(Params::default(), &mut run, &core);
+    run.send(&mut a, &core, c(Msg::New));
+    act(&mut a, &core, &mut run, letters("Bring\n"));
+    run.send(&mut a, &core, c(Msg::Format(Format::Bullets)));
+    assert!(draft(&a).now().bullets);
+    act(&mut a, &core, &mut run, letters("milk\nbread\n\nBye"));
+    assert_eq!(draft(&a).text, "Bring\n• milk\n• bread\nBye");
+    assert_eq!(draft(&a).body.text(), draft(&a).text);
+    assert_eq!(
+        html(&mut a, &core, &mut run),
+        "<div>Bring</div><ul><li>milk</li><li>bread</li></ul><div>Bye</div>"
+    );
+    // all of it as numbers, then not a list
+    act(&mut a, &core, &mut run, vec![Action::SelectAll]);
+    run.send(&mut a, &core, c(Msg::Format(Format::Numbers)));
+    assert_eq!(draft(&a).text, "1. Bring\n2. milk\n3. bread\n4. Bye");
+    run.send(&mut a, &core, c(Msg::Format(Format::Numbers)));
+    assert_eq!(draft(&a).text, "Bring\nmilk\nbread\nBye");
+    assert_eq!(draft(&a).body.text(), draft(&a).text);
+}
+
+#[test]
+fn an_item_put_between_renumbers_the_rest_and_backspace_takes_the_number() {
+    let core = core();
+    let mut run = Runner::new();
+    let (mut a, _demo) = started(Params::default(), &mut run, &core);
+    run.send(&mut a, &core, c(Msg::New));
+    use ewe::iced::widget::text_editor::Motion;
+    run.send(&mut a, &core, c(Msg::Format(Format::Numbers)));
+    act(&mut a, &core, &mut run, letters("a\nb\nc"));
+    act(
+        &mut a,
+        &core,
+        &mut run,
+        vec![
+            Action::Move(Motion::DocumentStart),
+            Action::Move(Motion::End),
+        ],
+    );
+    act(&mut a, &core, &mut run, letters("\nx"));
+    assert_eq!(draft(&a).text, "1. a\n2. x\n3. b\n4. c");
+    act(
+        &mut a,
+        &core,
+        &mut run,
+        vec![Action::Edit(Edit::Backspace), Action::Edit(Edit::Backspace)],
+    );
+    assert_eq!(draft(&a).text, "1. a\n\n3. b\n4. c", "out of the list");
+    assert_eq!(draft(&a).body.text(), draft(&a).text);
+}
+
+#[test]
+fn a_quote_and_the_reply_s_own_go_as_quotes() {
+    let core = core();
+    let mut run = Runner::new();
+    let (mut a, _demo) = dinner(&mut run, &core);
+    run.send(&mut a, &core, c(Msg::Reply("103".into(), Mode::Reply)));
+    let plain = draft(&a).text.clone();
+    act(&mut a, &core, &mut run, letters("Yes"));
+    assert_eq!(
+        html(&mut a, &core, &mut run),
+        "",
+        "a plain reply stays plain text"
+    );
+    run.send(&mut a, &core, c(Msg::Format(Format::Quote)));
+    assert!(draft(&a).text.starts_with("> Yes\n"), "{}", draft(&a).text);
+    run.send(&mut a, &core, c(Msg::Format(Format::Quote)));
+    assert_eq!(draft(&a).text, format!("Yes{plain}"));
+    act(&mut a, &core, &mut run, vec![Action::SelectLine]);
+    run.send(&mut a, &core, c(Msg::Format(Format::Bold)));
+    let h = html(&mut a, &core, &mut run);
+    assert!(h.starts_with("<div><b>Yes</b></div>"), "{h}");
+    assert!(h.contains("<blockquote") && !h.contains("&gt; "), "{h}");
+}
+
+#[test]
+fn a_link_goes_on_the_words_chosen() {
+    let core = core();
+    let mut run = Runner::new();
+    let (mut a, _demo) = started(Params::default(), &mut run, &core);
+    let l = |m: LinkMsg| c(Msg::Link(m));
+    run.send(&mut a, &core, c(Msg::New));
+    act(&mut a, &core, &mut run, letters("the plan"));
+    act(&mut a, &core, &mut run, vec![Action::SelectWord]);
+    run.send(&mut a, &core, l(LinkMsg::Ask));
+    run.send(&mut a, &core, l(LinkMsg::Input("not a link".into())));
+    run.send(&mut a, &core, l(LinkMsg::Done));
+    assert!(draft(&a).link.is_some(), "it leads nowhere: still asked");
+    run.send(&mut a, &core, l(LinkMsg::Input("ewe.org/plan".into())));
+    run.send(&mut a, &core, l(LinkMsg::Done));
+    assert!(draft(&a).link.is_none());
+    let linked = "<div>the <a href=\"https://ewe.org/plan\">plan</a></div>";
+    assert_eq!(html(&mut a, &core, &mut run), linked);
+    // typed on after it: not part of it; asked again from inside: taken off
+    let end = ewe::iced::widget::text_editor::Motion::DocumentEnd;
+    act(&mut a, &core, &mut run, vec![Action::Move(end)]);
+    act(&mut a, &core, &mut run, letters("!"));
+    assert_eq!(
+        html(&mut a, &core, &mut run),
+        linked.replace("</a>", "</a>!")
+    );
+    let left = ewe::iced::widget::text_editor::Motion::WordLeft;
+    act(
+        &mut a,
+        &core,
+        &mut run,
+        vec![Action::Move(end), Action::Move(left)],
+    );
+    run.send(&mut a, &core, l(LinkMsg::Ask));
+    assert!(
+        draft(&a)
+            .link
+            .as_ref()
+            .is_some_and(|x| x.had && x.url == "https://ewe.org/plan")
+    );
+    run.send(&mut a, &core, l(LinkMsg::Remove));
+    assert_eq!(html(&mut a, &core, &mut run), "");
+    // nothing chosen: the address itself is written in
+    act(&mut a, &core, &mut run, vec![Action::Move(end)]);
+    act(&mut a, &core, &mut run, letters(" "));
+    run.send(&mut a, &core, l(LinkMsg::Ask));
+    run.send(&mut a, &core, l(LinkMsg::Input("nino@example.org".into())));
+    run.send(&mut a, &core, l(LinkMsg::Done));
+    assert_eq!(draft(&a).text, "the plan! nino@example.org");
+    assert_eq!(draft(&a).body.text(), draft(&a).text);
+    assert_eq!(
+        html(&mut a, &core, &mut run),
+        "<div>the plan! <a href=\"mailto:nino@example.org\">nino@example.org</a></div>"
+    );
+}
+
+/// The buttons and the keys, in the window: Ctrl+B on a Georgian layout too.
+#[test]
+fn the_formatting_keys_work_in_the_text() {
+    use ewe::iced::keyboard::{Event as Keys, Key as K, Location, Modifiers, key};
+    let core = core();
+    let mut run = Runner::new();
+    let (mut a, _demo) = started(Params::default(), &mut run, &core);
+    run.send(&mut a, &core, c(Msg::New));
+    let ctrl = |ch: &str, code: key::Code, modifiers| {
+        ewe::iced::Event::Keyboard(Keys::KeyPressed {
+            key: K::Character(ch.into()),
+            modified_key: K::Character(ch.into()),
+            physical_key: key::Physical::Code(code),
+            location: Location::Standard,
+            modifiers,
+            text: None,
+            repeat: false,
+        })
+    };
+    let both = Modifiers::CTRL | Modifiers::SHIFT;
+    by_hand(&mut a, &core, &mut run, |ui| {
+        ui.click_id(ewe_mail::compose::BODY);
+        ui.simulate([
+            ctrl("ბ", key::Code::KeyB, Modifiers::CTRL),
+            ctrl("i", key::Code::KeyI, Modifiers::CTRL),
+            ctrl("8", key::Code::Digit8, both),
+        ]);
+    });
+    let now = draft(&a).now();
+    assert!(now.bold && now.italic && now.bullets, "{now:?}");
+}
+
+/// A kept draft comes back with its formatting; a file from 0.2.0 (no marks)
+/// is read as ever.
+#[test]
+fn a_kept_draft_keeps_its_formatting() {
+    let core = core();
+    let mut run = Runner::new();
+    let (mut a, _demo) = started(Params::default(), &mut run, &core);
+    run.send(&mut a, &core, c(Msg::New));
+    act(&mut a, &core, &mut run, letters("keep this"));
+    act(&mut a, &core, &mut run, vec![Action::SelectWord]);
+    run.send(&mut a, &core, c(Msg::Format(Format::Bold)));
+    let before = html(&mut a, &core, &mut run);
+    assert_eq!(before, "<div>keep <b>this</b></div>");
+    run.send(&mut a, &core, c(Msg::ParkAny));
+    let kept = serde_json::to_value(&a.compose.drafts[0]).unwrap();
+    assert_eq!(kept["marks"], json!([{ "at": 5, "len": 4, "bold": true }]));
+    let mut old = kept.clone();
+    old.as_object_mut().unwrap().remove("marks");
+    let old: ewe_mail::compose::Saved = serde_json::from_value(old).unwrap();
+    assert!(old.marks.is_empty() && old.text == "keep this");
+    let id = a.compose.drafts[0].id.clone();
+    run.send(&mut a, &core, c(Msg::Continue(id)));
+    assert_eq!(html(&mut a, &core, &mut run), before);
+}
+
 #[test]
 fn debug_prints_no_mail_text_over_a_writing_session() {
     let core = core();
@@ -895,6 +1188,15 @@ fn debug_prints_no_mail_text_over_a_writing_session() {
         &core,
         typed("Dato has the boat from nine. This will fail."),
     );
+    run.send(&mut a, &core, c(Msg::Link(LinkMsg::Ask)));
+    run.send(
+        &mut a,
+        &core,
+        c(Msg::Link(LinkMsg::Input(
+            "boats.example/hidden-cove".into(),
+        ))),
+    );
+    run.send(&mut a, &core, c(Msg::Link(LinkMsg::Done)));
     run.send(&mut a, &core, c(Msg::Attach));
     run.run(&mut a, &core, SOON, |a| {
         a.compose.draft.as_ref().unwrap().attachments.len() == 2
@@ -931,6 +1233,7 @@ fn debug_prints_no_mail_text_over_a_writing_session() {
         "secret.friend",
         "Boat trip",
         "boat from nine",
+        "hidden-cove",
         "sketch-v3",
         "garden.jpg",
         "/home/you",

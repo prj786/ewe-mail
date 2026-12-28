@@ -10,6 +10,7 @@ use ewe::iced::widget::text::Span;
 use ewe::iced::widget::{Column, column, container, hover, row, space, text};
 use ewe::iced::{Alignment, Length, Padding, Pixels, Task};
 use ewe::prelude::*;
+use ewe::selection::{Mode, Pick, Selection};
 use ewe::theme::Text as TextClass;
 use ewe::widget::{avatar, badge_dot, button, empty_state, search_field, spinner, virtual_list};
 use mail_core::text::{full_name, highlight, initials, people_line};
@@ -426,10 +427,23 @@ pub fn view(app: &MailApp, one_pane: bool) -> Element<'_, Message> {
     let q = app.query.trim();
     let body: Element<'_, Message> = if !app.rows.is_empty() {
         let n = app.rows.len() + usize::from(app.cursor.is_some());
+        let key = move |i: usize| app.rows.get(i).map(|r| r.key.clone());
+        let at = app
+            .hilite
+            .as_ref()
+            .and_then(|h| app.rows.iter().position(|r| &r.key == h));
+        let sel = at.map_or_else(Selection::single, |i| Selection::with(Mode::Single, i));
         virtual_list(n, move |i| row_view(app, i))
             .row_height(row_height() + s.space_xxs)
             .radius(t.shape.primary)
             .id(LIST)
+            // the arrows move the same highlight as j and k
+            .selection(&sel)
+            .on_select(move |p| match p {
+                Pick::Click(i, _) => key(i).map_or(Message::Nothing, Message::Open),
+                Pick::Move(i, _) => key(i).map_or(Message::Nothing, Message::Point),
+                Pick::Toggle | Pick::All(_) => Message::Nothing,
+            })
             .into()
     } else if !app.list_ready {
         container(

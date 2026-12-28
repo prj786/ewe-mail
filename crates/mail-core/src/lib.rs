@@ -24,6 +24,7 @@ pub mod imap;
 pub mod launch;
 pub mod mime;
 pub mod pictures;
+pub mod rich;
 pub mod rt;
 pub mod settings;
 pub mod smtp;

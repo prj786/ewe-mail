@@ -2,6 +2,8 @@
 
 Your mail on the ewe desktop: Gmail and any other account, in one inbox.
 Read, reply, forward, write, archive, star and search — one ewe window.
+Write with bold, italic, links, lists and quotes; a message with none of them
+goes out as plain text, one with any goes out as both.
 
 - **Gmail** works through your own Google client (the JSON file from the
   Google Cloud console, connected in ewe Sync → Google). ewe ships no

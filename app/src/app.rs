@@ -218,6 +218,8 @@ pub enum Message {
     SearchKey,
     More,
     Open(String),
+    /// The arrows moved to that row of the list.
+    Point(String),
     Opened(u64, Result<Vec<Mail>, String>),
     Back,
     Expand(String),
@@ -1385,6 +1387,11 @@ impl MailApp {
             None => len - 1,
             Some(i) => (i as i64 + d).clamp(0, len - 1),
         } as usize;
+        self.point_at(n)
+    }
+
+    /// The highlight on row `n`, in view.
+    fn point_at(&mut self, n: usize) -> Task<Message> {
         let key = self.rows[n].key.clone();
         self.hilite = Some(key.clone());
         let mut tasks = vec![ewe::widget::virtual_list::scroll_to(
@@ -1607,12 +1614,26 @@ impl MailApp {
                 }
             }
             Message::Open(key) => {
-                if self.compose.in_pane() {
-                    // a new message is being written in the pane
+                // the one that is open already stays as it is (a double click)
+                if self
+                    .open
+                    .as_ref()
+                    .is_some_and(|o| o.key == key && o.error.is_empty())
+                {
                     return Task::none();
                 }
-                self.open_row(&key)
+                // a new message being written in the pane is kept as a draft
+                let kept = if self.compose.in_pane() {
+                    self.update_compose(compose::Msg::ParkAny)
+                } else {
+                    Task::none()
+                };
+                Task::batch([kept, self.open_row(&key)])
             }
+            Message::Point(key) => match self.rows.iter().position(|r| r.key == key) {
+                Some(n) => self.point_at(n),
+                None => Task::none(),
+            },
             Message::Opened(seq, r) => {
                 // a refresh of the open thread keeps what is folded and drawn
                 if seq == self.open_seq && self.open.as_ref().is_some_and(|o| !o.loading) {

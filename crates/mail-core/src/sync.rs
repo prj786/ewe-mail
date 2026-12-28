@@ -2273,6 +2273,7 @@ impl Mail {
             bcc: draft.bcc.clone(),
             subject: draft.subject.clone(),
             text: draft.text.clone(),
+            html: draft.html.clone(),
             ..mime::Outgoing::default()
         };
         // the files the picker or a drop handed over

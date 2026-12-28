@@ -15,12 +15,16 @@
 //! - **Send** is held for [`UNDO_SEND`] with Undo in a toast; only then is the
 //!   back end asked (`send`). A failed send keeps the draft and says so with
 //!   Edit. Closing the window sends what is held first ([`closing`]).
+//! - **Formatting** ([`format`]): bold, italic, links, lists and quotes; a
+//!   message with any goes out as HTML beside its text, a plain one as plain
+//!   text, as before.
 //! - **Drafts** are kept as they are typed ([`store`]): what a closed window
 //!   loses is nothing; 0.1.0's are imported once.
 //!
 //! Nothing written — people, subject, text, file names — shows in `{:?}`.
 
 mod chips;
+pub mod format;
 pub mod store;
 mod view;
 
@@ -33,6 +37,7 @@ use ewe::iced::{Subscription, Task};
 use ewe::theme::Tone;
 use mail_core::api::Api;
 use mail_core::launch::Launch as Ask;
+use mail_core::rich::{Marks, Style};
 use mail_core::text::{
     dedupe, email_key, format_person, forward_body, forward_subject, full_name, parse_addresses,
     reply_all_recipients, reply_body, reply_recipients, reply_subject, said_something, short_name,
@@ -43,6 +48,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::app::{Key, MailApp, Message, Quiet, Route, UNDO_SEND};
+pub use format::{Format, LinkAsk, LinkMsg};
 pub use store::{Saved, Store};
 pub use view::{drafts_list, over, veil, view};
 
@@ -57,6 +63,8 @@ const CLOSE_WAIT: Duration = Duration::from_secs(130);
 /// The ids the keys and the focus find.
 pub const BODY: &str = "compose-body";
 pub const SUBJECT: &str = "compose-subject";
+/// Where a link leads, while it is asked.
+pub const LINK: &str = "compose-link";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -159,6 +167,14 @@ pub struct Draft {
     /// The text, as the editor holds it.
     pub text: String,
     pub body: text_editor::Content,
+    /// What of the text is bold, italic or a link.
+    pub marks: Marks,
+    /// The marks as the editor draws them.
+    pub shown: format::Shown,
+    /// The style asked for at the caret, for what is typed next.
+    pen: Option<Style>,
+    /// "Where does it lead?" is asked.
+    pub link: Option<LinkAsk>,
     pub attachments: Vec<Attached>,
     pub reply: Option<ReplyRef>,
     pub forward: bool,
@@ -282,6 +298,7 @@ impl Draft {
             bcc: self.bcc.clone(),
             subject: self.subject.clone(),
             text: self.text.clone(),
+            marks: self.marks.clone(),
             reply: self.reply.clone(),
             forward: self.forward,
             attachments: self
@@ -305,6 +322,7 @@ impl Draft {
             bcc: dedupe(&self.bcc, &[]),
             subject: self.subject.clone(),
             text: self.text.clone(),
+            html: self.html(),
             reply: self.reply.clone(),
             forward: self.forward,
             attachments: self.attachments.iter().map(|a| a.token.clone()).collect(),
@@ -513,6 +531,9 @@ pub enum Msg {
     ShowCc,
     Subject(Quiet),
     Body(Typed),
+    /// A formatting button, or its key.
+    Format(Format),
+    Link(LinkMsg),
     Attach,
     Picked(String, Option<Paths>),
     Offered(String, Result<Vec<Attached>, Quiet>),
@@ -697,6 +718,7 @@ struct Start {
     bcc: Vec<Person>,
     subject: String,
     text: String,
+    marks: Marks,
     reply: Option<ReplyRef>,
     forward: bool,
     restored: bool,
@@ -706,16 +728,16 @@ struct Start {
 fn make(app: &mut MailApp, s: Start) -> Draft {
     let mode = s.mode.unwrap_or(Mode::New);
     let account = s.account.unwrap_or_else(|| default_sender(app, None));
-    let text = if s.restored {
+    let text = format::unix(if s.restored {
         s.text
     } else {
         with_signature(&s.text, &signature_for(app, &account))
-    };
+    });
     let id = s.id.unwrap_or_else(|| {
         let n = app.compose.next();
         format!("d{}{}", base36(app.clock.now().max(0) as u64), base36(n))
     });
-    Draft {
+    let mut d = Draft {
         id,
         mode,
         inline: mode != Mode::New,
@@ -726,6 +748,10 @@ fn make(app: &mut MailApp, s: Start) -> Draft {
         bcc: s.bcc,
         subject: s.subject,
         body: text_editor::Content::with_text(&text),
+        marks: s.marks.checked(&text),
+        shown: Default::default(),
+        pen: None,
+        link: None,
         text,
         attachments: vec![],
         reply: s.reply,
@@ -733,7 +759,9 @@ fn make(app: &mut MailApp, s: Start) -> Draft {
         restored: s.restored,
         fields: Default::default(),
         confirm: false,
-    }
+    };
+    d.show();
+    d
 }
 
 // ── focus ───────────────────────────────────────────────────────────────
@@ -929,8 +957,9 @@ pub fn update(app: &mut MailApp, m: Msg) -> Task<Message> {
                 return Task::none();
             };
             d.leave_fields(None);
-            d.text = swap_signature(&d.text, &old, &new);
-            d.body = text_editor::Content::with_text(&d.text);
+            let text = format::unix(swap_signature(&d.text, &old, &new));
+            d.marks.moved(&d.text, &text);
+            d.retext(text);
             d.account = account;
             save_soon(app)
         }
@@ -955,14 +984,14 @@ pub fn update(app: &mut MailApp, m: Msg) -> Task<Message> {
                 return Task::none();
             };
             d.leave_fields(None);
-            let edit = action.is_edit();
-            d.body.perform(action);
-            if !edit {
-                return Task::none();
+            if d.act(action) {
+                save_soon(app)
+            } else {
+                Task::none()
             }
-            d.text = d.body.text();
-            save_soon(app)
         }
+        Msg::Format(f) => format::formatted(app, f),
+        Msg::Link(m) => format::link(app, m),
         Msg::Attach => {
             let Some(d) = app.compose.draft.as_mut() else {
                 return Task::none();
@@ -1228,6 +1257,7 @@ fn resume(app: &mut MailApp, id: &str) -> Task<Message> {
             bcc: s.bcc,
             subject: s.subject,
             text: s.text,
+            marks: s.marks,
             reply: s.reply,
             forward: s.forward,
             restored: true,

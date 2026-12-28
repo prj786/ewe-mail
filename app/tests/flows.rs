@@ -364,6 +364,96 @@ fn keys_move_through_the_list_and_open() {
     assert!(a.open.is_none());
 }
 
+/// The window as it is now, one click on that text: what it said.
+fn clicked(a: &ewe_mail::MailApp, core: &ewe::app::Core, text: &str) -> Vec<Message> {
+    let mut ui = ewe::test::dark().app(a, core);
+    ui.click_text(text);
+    ui.messages()
+}
+
+/// The bug of 0.2.0: the rows had no press of their own, only their quick
+/// actions, and every test sent `Open` itself. This one presses the row.
+#[test]
+fn a_click_on_a_row_opens_its_conversation() {
+    let core = core();
+    let mut run = Runner::new();
+    let (mut a, demo) = started(Params::default(), &mut run, &core);
+    demo.take();
+    let msgs = clicked(&a, &core, "Dinner on Friday");
+    assert_eq!(msgs.len(), 1, "one press, one message: {msgs:?}");
+    for m in msgs {
+        run.send(&mut a, &core, m);
+    }
+    assert!(run.run(&mut a, &core, SOON, |a| {
+        a.open.as_ref().is_some_and(|o| !o.loading)
+    }));
+    assert_eq!(a.open.as_ref().unwrap().key, gmail("t-dinner"));
+    assert!(!a.open.as_ref().unwrap().messages.is_empty());
+    let mut ui = ewe::test::dark().app(&a, &core);
+    assert!(ui.has_text("Reply"), "the conversation is on screen");
+    drop(ui);
+
+    // the second press of a double click reads nothing again
+    run.settle(&mut a, &core, std::time::Duration::from_millis(300));
+    demo.take();
+    run.send(&mut a, &core, Message::Open(gmail("t-dinner")));
+    assert!(!a.open.as_ref().unwrap().loading);
+    assert!(demo.names().iter().all(|n| n != "thread"));
+}
+
+/// After a click the list has the keys: the arrows still move the app's
+/// highlight, with the conversation following.
+#[test]
+fn the_arrows_after_a_click_go_from_row_to_row() {
+    let core = core();
+    let mut run = Runner::new();
+    let (mut a, _demo) = started(Params::default(), &mut run, &core);
+    let first = a.rows[0].key.clone();
+    let second = a.rows[1].key.clone();
+    let subject = a.rows[0].subject.clone();
+    run.send(&mut a, &core, Message::Open(first));
+    let msgs = {
+        let mut ui = ewe::test::dark().app(&a, &core);
+        ui.click_text(&subject);
+        ui.press(ewe::iced::keyboard::key::Named::ArrowDown);
+        ui.messages()
+    };
+    for m in msgs {
+        run.send(&mut a, &core, m);
+    }
+    assert_eq!(a.hilite.as_deref(), Some(second.as_str()));
+    assert_eq!(a.open.as_ref().unwrap().key, second);
+}
+
+/// A row clicked while a new message is written: the mail opens, what was
+/// written is kept as a draft.
+#[test]
+fn a_click_on_a_row_keeps_the_message_being_written() {
+    use ewe_mail::compose::Msg;
+    let core = core();
+    let mut run = Runner::new();
+    let (mut a, _demo) = started(Params::default(), &mut run, &core);
+    run.send(&mut a, &core, Message::Compose(Msg::New));
+    run.send(&mut a, &core, Message::Open(gmail("t-dinner")));
+    assert!(
+        a.compose.draft.is_none() && a.compose.drafts.is_empty(),
+        "an empty one goes"
+    );
+    assert_eq!(a.open.as_ref().unwrap().key, gmail("t-dinner"));
+
+    run.send(&mut a, &core, Message::Compose(Msg::New));
+    assert!(a.open.is_none() && a.compose.in_pane());
+    run.send(
+        &mut a,
+        &core,
+        Message::Compose(Msg::Subject("Half a thought".into())),
+    );
+    run.send(&mut a, &core, Message::Open(gmail("t-lake")));
+    assert_eq!(a.open.as_ref().unwrap().key, gmail("t-lake"));
+    assert_eq!(a.compose.drafts.len(), 1);
+    assert_eq!(a.compose.drafts[0].subject, "Half a thought");
+}
+
 /// No mail text in `{:?}`: every message the window handled in a session
 /// that opened mail (plain and HTML), searched and moved, and the window
 /// itself, print no subject, body, sender or link.

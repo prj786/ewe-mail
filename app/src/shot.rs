@@ -30,6 +30,8 @@ pub enum Step {
     ComposeTyped(String),
     /// The page's `view=compose`: a message to Nino being written.
     ComposeNino,
+    /// A formatted message, and whether its link is being asked for.
+    ComposeRich(bool),
     /// Two unsent drafts kept from before (`drafts`, `keepdrafts`).
     Drafts,
     Reply(String, compose::Mode),
@@ -178,6 +180,8 @@ pub fn step(scene: &str) -> Option<Step> {
         "link-plain" => open("t-gh", None),
         "toast-archived" => Some(Step::Archive(gmail("t-dinner"))),
         "compose" => Some(Step::ComposeNino),
+        "compose-rich" => Some(Step::ComposeRich(false)),
+        "compose-link" => Some(Step::ComposeRich(true)),
         "compose-suggest" => Some(Step::ComposeTyped("ni".into())),
         "drafts" => Some(Step::Drafts),
         "reply" => open(
@@ -266,6 +270,51 @@ pub fn run(app: &mut MailApp, core: &Core, step: Step) -> Task<Message> {
             };
             Task::done(Message::Compose(compose::Msg::Launch(ask)))
         }
+        Step::ComposeRich(asking) => {
+            let text = "Nino, the plan for Saturday, all of it in one place:\n\n\
+                        • the boat from nine, Dato has the keys\n\
+                        • bread, cheese and the good Saperavi\n\
+                        • something warm, it gets cold on the water\n\n\
+                        1. Meet at the pier\n2. Coffee\n\nსად შევხვდეთ?\n";
+            let mut marks = mail_core::rich::Marks::default();
+            let mut on = |words: &str, f: &dyn Fn(&mut mail_core::rich::Style)| {
+                if let Some(at) = text.find(words) {
+                    marks.set(at..at + words.len(), f);
+                }
+            };
+            on("Saturday", &|s| s.bold = true);
+            on("the good Saperavi", &|s| s.italic = true);
+            on("something warm", &|s| (s.bold, s.italic) = (true, true));
+            on("the pier", &|s| {
+                s.link = Some("https://example.org/pier".into())
+            });
+            on("შევხვდეთ", &|s| s.bold = true);
+            app.compose.drafts = vec![compose::Saved {
+                id: "d-shot-rich".into(),
+                mode: compose::Mode::New,
+                account: G.into(),
+                to: vec![mail_core::types::Person {
+                    name: "Nino Abashidze".into(),
+                    email: "nino@example.org".into(),
+                }],
+                cc: vec![],
+                bcc: vec![],
+                subject: "Saturday".into(),
+                text: text.into(),
+                marks,
+                reply: None,
+                forward: false,
+                attachments: vec![],
+                saved: crate::demo::NOW,
+            }];
+            let m = |m| Task::done(Message::Compose(m));
+            let open = m(compose::Msg::Continue("d-shot-rich".into()));
+            if asking {
+                open.chain(m(compose::Msg::Link(compose::LinkMsg::Ask)))
+            } else {
+                open
+            }
+        }
         Step::ComposeTyped(q) => {
             let new = Task::done(Message::Compose(compose::Msg::New));
             let typed = Task::done(Message::Compose(compose::Msg::Field(
@@ -290,6 +339,7 @@ pub fn run(app: &mut MailApp, core: &Core, step: Step) -> Task<Message> {
                     bcc: vec![],
                     subject: subject.into(),
                     text: text.into(),
+                    marks: Default::default(),
                     reply: None,
                     forward: false,
                     attachments: vec![],

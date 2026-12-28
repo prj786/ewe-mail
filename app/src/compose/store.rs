@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use ewe::desktop::AppState;
+use mail_core::rich::Marks;
 use mail_core::types::{Person, ReplyRef};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -59,6 +60,9 @@ pub struct Saved {
     pub subject: String,
     #[serde(default)]
     pub text: String,
+    /// What of the text is bold, italic or a link (none before 0.3.0).
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub marks: Marks,
     #[serde(default)]
     pub reply: Option<ReplyRef>,
     #[serde(default)]
@@ -415,6 +419,7 @@ mod tests {
             bcc: vec![],
             subject: String::new(),
             text: text.into(),
+            marks: Marks::default(),
             reply: None,
             forward: false,
             attachments: vec![],
