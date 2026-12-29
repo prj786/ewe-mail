@@ -1,13 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <!-- ewe Mail — the app icon: a line glyph on a dark tile, like ewe Sync's.
-       Tile: design token surface-raised (#151411); glyph: text-primary (#faf9f6).
-       Glyph: lucide-static v1.40.0 "mail" (ISC) — the shell's Theme.icMail.
-       Regenerate the PNGs with scripts/gen-icons.sh. -->
-  <rect x="4" y="4" width="56" height="56" rx="14" fill="#151411"/>
-  <g transform="translate(15 15) scale(1.4166667)"
-     fill="none" stroke="#faf9f6" stroke-width="2.25"
-     stroke-linecap="round" stroke-linejoin="round">
-    <rect width="20" height="16" x="2" y="4" rx="2" />
-    <path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7" />
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" version="1">
+ <!-- ewe Mail — Papirus-style app icon painted in Ewe Dark (master in ewe/icons/apps/io.github.prj786.ewe-mail.svg). -->
+<path style="opacity:.2" d="M4 23.5a4 4 0 0 1 1.7-3.3L29.5 6.6a5 5 0 0 1 5 0l23.8 13.6A4 4 0 0 1 60 23.5V54a4.5 4.5 0 0 1-4.5 4.5h-47A4.5 4.5 0 0 1 4 54z"/>
+ <path style="fill:#d78141" d="M4 22.5a4 4 0 0 1 1.7-3.3L29.5 5.6a5 5 0 0 1 5 0l23.8 13.6A4 4 0 0 1 60 22.5V53a4.5 4.5 0 0 1-4.5 4.5h-47A4.5 4.5 0 0 1 4 53z"/>
+ <path style="fill:#ffffff;opacity:.18" d="M32 5a5 5 0 0 0-2.5.6L5.7 19.2A4 4 0 0 0 4 22.5v1a4 4 0 0 1 1.7-3.3L29.5 6.6a5 5 0 0 1 5 0l23.8 13.6a4 4 0 0 1 1.7 3.3v-1a4 4 0 0 0-1.7-3.3L34.5 5.6A5 5 0 0 0 32 5z"/>
+ <rect style="opacity:.18" width="42" height="34" x="11" y="13" rx="3"/>
+ <rect style="fill:#f5f4f0" width="42" height="34" x="11" y="12" rx="3"/>
+ <rect style="fill:#eeb407" width="10" height="7" x="39" y="16" rx="1.6"/>
+ <rect style="fill:#aca8a1" width="18" height="2.8" x="16" y="17.5" rx="1.4"/>
+ <rect style="fill:#c7c4bd" width="28" height="2.8" x="16" y="25" rx="1.4"/>
+ <rect style="fill:#c7c4bd" width="22" height="2.8" x="16" y="31" rx="1.4"/>
+ <path style="fill:#f49149" d="M4 22.5 32 41 60 22.5V53a4.5 4.5 0 0 1-4.5 4.5h-47A4.5 4.5 0 0 1 4 53z"/>
+ <path style="opacity:.15" d="M5.2 55.8 29 37.2a5 5 0 0 1 6 0l23.8 18.6A4.5 4.5 0 0 1 55.5 57.5h-47a4.5 4.5 0 0 1-3.3-1.7z"/>
+ <path style="fill:#ffa96a" d="M5.2 56.2 29 38.2a5 5 0 0 1 6 0l23.8 18a4.5 4.5 0 0 1-3.3 1.3h-47a4.5 4.5 0 0 1-3.3-1.3z"/>
+ <path style="fill:#ffffff;opacity:.18" d="M32 37.2a5 5 0 0 0-3 1L5.2 56.2l.6.5L29 39.2a5 5 0 0 1 6 0l23.2 17.5.6-.5-23.8-18a5 5 0 0 0-3-1z"/>
 </svg>
