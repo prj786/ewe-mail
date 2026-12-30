@@ -1,4 +1,4 @@
-//! ewe Mail's back end — your mail: Gmail and any other account, in one inbox.
+//! Mail's back end — your mail: Gmail and any other account, in one inbox.
 //!
 //! The engine that was 0.1's `src-tauri/src` (docs/MAIL-LIBEWE.md, "Phase 1";
 //! the tag `tauri-final`), with no UI toolkit in it: accounts (Gmail through the `ewe-auth` broker and your

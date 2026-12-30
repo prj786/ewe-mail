@@ -1,4 +1,4 @@
-//! The looks of ewe Mail's stylesheet (`src/app.css`, "ewe Mail") no
+//! The looks of Mail's stylesheet (`src/app.css`, "Mail") no
 //! design-system card has, from tokens only: each a `Button::custom` /
 //! `Container::custom` over the theme's colours and shapes.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Put ewe Mail 0.1.0's reference shot and the libewe build's shot of the
+"""Put Mail 0.1.0's reference shot and the libewe build's shot of the
 same scene side by side: <folder>/side/<scene>-<theme>.png = ref (left) | new
 (right), an 8 px grey seam between, and below them a diff strip (the pixels
 that differ by more than a small threshold, in magenta over the ref, dimmed).

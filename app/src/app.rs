@@ -1,4 +1,4 @@
-//! ewe Mail, the App: what the Svelte page kept in `state.svelte.js` and did
+//! Mail, the App: what the Svelte page kept in `state.svelte.js` and did
 //! in its functions, as one state and one `update` (docs/MAIL-LIBEWE.md).
 //!
 //! - Every back-end call is a [`mail_core::api::Api`] command run on the
@@ -1797,7 +1797,7 @@ impl MailApp {
             Message::OpenSync(pane) => ask(
                 &self.api,
                 move |api| async move { api.open_sync(&pane).await },
-                |r| Message::Done(r, "Couldn’t open ewe Sync."),
+                |r| Message::Done(r, "Couldn’t open Sync."),
             ),
             Message::Done(Ok(()), _) => Task::none(),
             Message::Done(Err(e), fallback) => {
@@ -1860,7 +1860,7 @@ impl MailApp {
 impl App for MailApp {
     type Message = Message;
     const ID: &'static str = "ewe-mail-app";
-    const NAME: &'static str = "ewe Mail";
+    const NAME: &'static str = "Mail";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
     fn settings() -> Settings {

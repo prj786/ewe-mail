@@ -13,16 +13,16 @@ pkgname=ewe-mail
 # The archive is addressed by the TAG and extracts to <repo>-<tag without the
 # leading v>, so the source URL and the directory below follow _tag, never
 # pkgver. The release workflow rewrites both.
-_tag=v0.3.1-beta
-pkgver=0.3.1beta
+_tag=v0.4.0-beta
+pkgver=0.4.0beta
 pkgrel=1
-pkgdesc="ewe Mail — your mail: Gmail and any other account, in one inbox"
+pkgdesc="Mail — your mail: Gmail and any other account, in one inbox"
 arch=('x86_64' 'aarch64')
 url="https://github.com/prj786/ewe-mail"
 license=('MIT')
 
 # winit opens Wayland and xkbcommon with dlopen, so they are listed here (as
-# ewe Files and ewe Settings list them); fontconfig is linked (Blitz's system
+# Files and Settings list them); fontconfig is linked (Blitz's system
 # fonts for a mail's own font names). The ICU data for dates is compiled in.
 depends=(
   'wayland'
@@ -32,8 +32,8 @@ depends=(
   'libsecret'      # secret-tool: the mail passwords, read from the keyring
   'xdg-utils'      # xdg-open: links and opened attachments
 )
-# ewe depends on ewe-mail (it is preinstalled, like ewe Sync): a hard
-# dependency back is a cycle, so ewe is optional here, as in ewe Sync.
+# ewe depends on ewe-mail (it is preinstalled, like Sync): a hard
+# dependency back is a cycle, so ewe is optional here, as in Sync.
 optdepends=(
   'ewe: the accounts (ewe-mail, ewe-auth), the look (ewe-theme) and the Mail plugin'
   'ewe-sync: add, change and remove mail accounts (its Mail and Google pages)'

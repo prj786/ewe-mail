@@ -408,7 +408,7 @@ pub fn build(o: &Outgoing) -> Result<(Vec<u8>, String), String> {
         .subject(o.subject.clone())
         .message_id(Some(id.clone()))
         .date_now()
-        .user_agent(format!("ewe Mail {}", env!("CARGO_PKG_VERSION")));
+        .user_agent(format!("Mail {}", env!("CARGO_PKG_VERSION")));
     for p in &o.to {
         b = b.to(mailbox(p)?);
     }

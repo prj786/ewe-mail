@@ -244,14 +244,10 @@ fn account_of(source: &Source) -> Account {
                 "full" => ("ok", "", true),
                 "read" => (
                     "scope",
-                    "Reconnect Google in ewe Sync to send and organise mail.",
+                    "Reconnect Google in Sync to send and organise mail.",
                     false,
                 ),
-                _ => (
-                    "scope",
-                    "Reconnect Google in ewe Sync and allow mail.",
-                    false,
-                ),
+                _ => ("scope", "Reconnect Google in Sync and allow mail.", false),
             };
             Account {
                 id: format!("google:{email}"),
@@ -271,14 +267,13 @@ fn account_of(source: &Source) -> Account {
                 (
                     "keyring",
                     format!(
-                        "The password for {} is not in the keyring — sign in again in ewe Sync.",
+                        "The password for {} is not in the keyring — sign in again in Sync.",
                         r.from_email()
                     ),
                 )
             };
             if !r.can_send() && message.is_empty() {
-                message =
-                    "Add the outgoing server for this account in ewe Sync to send mail.".into();
+                message = "Add the outgoing server for this account in Sync to send mail.".into();
             }
             Account {
                 id: r.id.clone(),
@@ -775,7 +770,7 @@ impl Mail {
         if slot.conn.is_none() {
             if !rec.keyring {
                 let msg = format!(
-                    "The password for {} is not in the keyring — sign in again in ewe Sync.",
+                    "The password for {} is not in the keyring — sign in again in Sync.",
                     rec.from_email()
                 );
                 self.set_state(id, "keyring", &msg);
@@ -784,7 +779,7 @@ impl Mail {
             let password = accounts::password(&rec.host, &rec.user).await;
             if password.is_empty() {
                 let msg = format!(
-                    "The password for {} is not in the keyring — sign in again in ewe Sync.",
+                    "The password for {} is not in the keyring — sign in again in Sync.",
                     rec.from_email()
                 );
                 self.set_state(id, "keyring", &msg);
@@ -2370,7 +2365,7 @@ impl Mail {
             let password = accounts::smtp_password(&rec).await;
             if password.is_empty() {
                 return Err(format!(
-                    "The password for {} is not in the keyring — sign in again in ewe Sync.",
+                    "The password for {} is not in the keyring — sign in again in Sync.",
                     rec.from_email()
                 ));
             }
@@ -2549,15 +2544,15 @@ impl Mail {
 
     pub fn open_sync(&self, pane: &str) -> Result<(), String> {
         if !["mail", "google"].contains(&pane) {
-            return Err("ewe Sync has no such page.".into());
+            return Err("Sync has no such page.".into());
         }
         if !accounts::sync_app_installed() {
-            return Err("ewe Sync is not installed.".into());
+            return Err("Sync is not installed.".into());
         }
         if tools::spawn_reaped("ewe-sync", &["--pane", pane]) {
             Ok(())
         } else {
-            Err("ewe Sync could not be started.".into())
+            Err("Sync could not be started.".into())
         }
     }
 

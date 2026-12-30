@@ -247,7 +247,7 @@ fn banners<'a>(app: &'a MailApp) -> Vec<Element<'a, Message>> {
                     "key-round",
                     msg(format!("Sign in again for {who}")),
                     String::new(),
-                    Some(("Open ewe Sync", Message::OpenSync(pane.into()))),
+                    Some(("Open Sync", Message::OpenSync(pane.into()))),
                 )
             }
             "keyring" => push(
@@ -255,7 +255,7 @@ fn banners<'a>(app: &'a MailApp) -> Vec<Element<'a, Message>> {
                 "key-round",
                 msg(format!("No password for {who}")),
                 String::new(),
-                Some(("Open ewe Sync", Message::OpenSync("mail".into()))),
+                Some(("Open Sync", Message::OpenSync("mail".into()))),
             ),
             "scope" => push(
                 Tone::Info,
@@ -332,7 +332,7 @@ fn pane<'a>(app: &'a MailApp, core: &'a Core) -> Element<'a, Message> {
                     .into()
             } else {
                 container(line(
-                    "ewe Sync isn’t installed. Install it with Komble, then come back.",
+                    "Sync isn’t installed. Install it with Komble, then come back.",
                     s.font_xs,
                     s.line_xs,
                     Weight::Normal,
@@ -345,7 +345,7 @@ fn pane<'a>(app: &'a MailApp, core: &'a Core) -> Element<'a, Message> {
                 column![
                     empty_state("mail", "No mail accounts yet")
                         .description(
-                            "Accounts are added in ewe Sync: Gmail through Google, anything else with its servers and password.",
+                            "Accounts are added in Sync: Gmail through Google, anything else with its servers and password.",
                         )
                         .action(actions),
                     under,

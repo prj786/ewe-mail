@@ -3,7 +3,7 @@
 # (nothing appears on the real screen), under its own session bus (single
 # instance never reaches the live desktop), with a given theme, and
 # screenshot it with grim. Prints the RSS/PSS of the app, then closes it.
-# ewe Settings' scripts/shot.sh, for Mail: cage's output is made OUT_W×OUT_H
+# Settings' scripts/shot.sh, for Mail: cage's output is made OUT_W×OUT_H
 # first (default 1280×800: Mail's window is 1180×760).
 #
 #   HOME=<fixture> scripts/shot.sh <binary> <theme-dir|-> <out.png> [app args…]

@@ -1,7 +1,7 @@
 //! What the app reads about accounts (docs/PLAN.md §2): Gmail from
 //! `ewe-auth status`, the IMAP/SMTP records from `ewe-mail accounts`, the
 //! password from the keyring, the Google token from `ewe-auth token --json`.
-//! Nothing here adds, changes or removes an account — ewe Sync owns that.
+//! Nothing here adds, changes or removes an account — Sync owns that.
 //!
 //! Two generations of the tools are read: the shipped `ewe-mail` (one
 //! account, no `accounts` verb: an unknown verb prints `status`) and the one
@@ -246,7 +246,7 @@ pub async fn password(host: &str, user: &str) -> String {
     }
 }
 
-/// The SMTP password: its own entry when ewe Sync stored one, else IMAP's.
+/// The SMTP password: its own entry when Sync stored one, else IMAP's.
 pub async fn smtp_password(rec: &ImapRecord) -> String {
     if rec.smtp_host != rec.host || rec.smtp_user != rec.user {
         let own = password(&rec.smtp_host, &rec.smtp_user).await;
@@ -266,21 +266,19 @@ pub async fn gmail_token() -> Result<(String, f64), String> {
         Duration::from_secs(30),
     )
     .await
-    .map_err(|_| {
-        "Google did not answer with a token — reconnect Google in ewe Sync.".to_string()
-    })?;
+    .map_err(|_| "Google did not answer with a token — reconnect Google in Sync.".to_string())?;
     if !b(&v, "ok") {
-        return Err("Google did not answer with a token — reconnect Google in ewe Sync.".into());
+        return Err("Google did not answer with a token — reconnect Google in Sync.".into());
     }
     let token = s(&v, "access_token");
     if token.is_empty() {
-        return Err("Google did not answer with a token — reconnect Google in ewe Sync.".into());
+        return Err("Google did not answer with a token — reconnect Google in Sync.".into());
     }
     let exp = v.get("expires_at").and_then(Value::as_f64).unwrap_or(0.0);
     Ok((token, exp))
 }
 
-/// Is ewe Sync installed? (The window's "Add account" needs it.)
+/// Is Sync installed? (The window's "Add account" needs it.)
 pub fn sync_app_installed() -> bool {
     tools::which("ewe-sync")
 }

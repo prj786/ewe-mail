@@ -1,6 +1,6 @@
 # Build the Arch package for every version tag and attach it to a GitHub
 # release; the [ewe] repository's publish workflow downloads that
-# .pkg.tar.zst (same flow as ewe Sync, Komble and ewe Settings).
+# .pkg.tar.zst (same flow as Sync, Komble and Settings).
 name: release
 
 on:

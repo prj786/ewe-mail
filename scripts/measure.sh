@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# How fast a build of ewe Mail paints its window, and how much memory it holds
+# How fast a build of Mail paints its window, and how much memory it holds
 # once it has. Works for 0.1's Tauri app (the tag `tauri-final`) and the libewe
 # one (target/release/ewe-mail-app): it only looks at the screen and at /proc.
-# ewe Settings' scripts/measure.sh, with ewe Mail's back end fenced off.
+# Settings' scripts/measure.sh, with Mail's back end fenced off.
 #
 #   scripts/measure.sh <binary> <xdg-config-dir> [app args…]
 #
@@ -12,14 +12,14 @@
 # tokens' scheme, so the Tauri app (`ewe-theme show`) wears the same theme.
 #
 # Every run is the app launched in a headless cage (nothing on the screen)
-# under its own session bus (one instance never reaches the desktop's ewe
+# under its own session bus (one instance never reaches the desktop's
 # Mail), with `env -i` and a throwaway home: HOME=$PERF_HOME, the XDG dirs
 # inside it, a fresh short XDG_RUNTIME_DIR, no HYPRLAND_INSTANCE_SIGNATURE.
 # Nothing the app runs can reach the person's mail or this computer:
 #   - stand-ins first on PATH print "refused in a measurement run" and exit 1:
 #     secret-tool xdg-open ewe-sync notify-send curl pkexec sudo qs hyprctl
 #     (no keyring read, no browser, no account change);
-#   - ewe Mail finds the ewe tools in ~/.config/quickshell/../../bin (= the
+#   - Mail finds the ewe tools in ~/.config/quickshell/../../bin (= the
 #     fixture's bin/) before /usr/bin and runs them through python3: the
 #     fixture's bin/ has Python stand-ins — ewe-auth says signed out,
 #     ewe-mail lists no account, ewe-conf passes `get` to the real one (the
@@ -79,7 +79,7 @@ for t in secret-tool xdg-open ewe-sync notify-send curl pkexec sudo qs hyprctl; 
   printf '#!/bin/sh\necho "%s: refused in a measurement run" >&2\nexit 1\n' "$t" > "$shims/$t"
   chmod +x "$shims/$t"
 done
-# the ewe tools ewe Mail looks up in ~/bin first (run as `python3 <tool>`)
+# the ewe tools Mail looks up in ~/bin first (run as `python3 <tool>`)
 for t in ewe-auth ewe-mail ewe-conf ewe-theme; do
   cat > "$home/bin/$t" <<PY
 #!/usr/bin/env python3

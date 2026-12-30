@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A loopback SMTP sink for ewe Mail's tests: EHLO, AUTH PLAIN (inline or
+"""A loopback SMTP sink for Mail's tests: EHLO, AUTH PLAIN (inline or
 challenged) and AUTH LOGIN for tester/mail-pass, MAIL, RCPT, DATA, RSET,
 NOOP, QUIT. No TLS (the app sends plain only to loopback with
 EWE_MAIL_INSECURE=1). Every accepted message is written to <outdir>/<n>.eml

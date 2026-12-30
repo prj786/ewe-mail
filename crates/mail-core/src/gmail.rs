@@ -29,9 +29,9 @@ impl Fail {
     pub fn sentence(&self, email: &str) -> String {
         match self {
             Fail::Auth => format!(
-                "Google no longer accepts the sign-in for {email} — reconnect Google in ewe Sync."
+                "Google no longer accepts the sign-in for {email} — reconnect Google in Sync."
             ),
-            Fail::Scope => "Reconnect Google in ewe Sync to send and organise mail.".to_string(),
+            Fail::Scope => "Reconnect Google in Sync to send and organise mail.".to_string(),
             Fail::NotFound => "Gmail no longer has that message.".to_string(),
             Fail::Network(_) => "Gmail could not be reached.".to_string(),
             Fail::Other(m) => format!("Gmail answered with an error: {m}"),

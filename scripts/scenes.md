@@ -1,6 +1,6 @@
-# ewe Mail — the reference scenes
+# Mail — the reference scenes
 
-The reference shots of ewe Mail 0.1.0-beta (Tauri + Svelte) from its dev mock, for the
+The reference shots of Mail 0.1.0-beta (Tauri + Svelte) from its dev mock, for the
 libewe port (`docs/MAIL-LIBEWE.md`, phase 0). The native app's `--shot=<scene>` sets
 up the same state from the same data and is compared with `<scene>-dark.png` /
 `<scene>-light.png` side by side. Made by `scripts/mock-shots.sh` (this file is its
@@ -22,7 +22,7 @@ up the same state from the same data and is compared with `<scene>-dark.png` /
 - **URL**: `/?mock=1&still&scheme=ewe-<theme>` plus the scene's query. `still`: no
   transitions or animations (spinners stand still, a toast's timer bar stays full) and
   no scripted new mail.
-- **Version line**: the rail's foot shows "ewe Mail 0.1.0-beta", as the released app does
+- **Version line**: the rail's foot shows "Mail 0.1.0-beta", as the released app does
   (the shooter answers `plugin:app|version`; nothing else of Tauri exists).
 - **No network**: the page reaches only the Vite server; remote pictures
   (img.woolweekly.example, cdn.airways.example) are never fetched.
@@ -86,15 +86,15 @@ Tbilisi").
 
 | scene | URL query | on screen | set-up (data, state, clicks) |
 |---|---|---|---|
-| `inbox` | — | All inboxes (both accounts, newest first: Nino's "Dinner on Friday" 14 min ago on top), nothing open: "Choose a conversation" with New message; the rail with Compose, All inboxes (unread badge), both accounts' folders, Settings and "ewe Mail 0.1.0-beta" | none: the mock as it boots |
+| `inbox` | — | All inboxes (both accounts, newest first: Nino's "Dinner on Friday" 14 min ago on top), nothing open: "Choose a conversation" with New message; the rail with Compose, All inboxes (unread badge), both accounts' folders, Settings and "Mail 0.1.0-beta" | none: the mock as it boots |
 | `starting` | `slow=accounts` | Before the accounts answer: the large spinner and "Reading your accounts…" in the pane; the rail without accounts | `accounts` never answers (`slow=accounts`) |
 | `failed` | — | The accounts could not be read: "Couldn’t read the accounts", "The mail tools didn’t answer." and Try again | `accounts` fails with the error "The mail tools didn’t answer." (boot's own read) |
 | `empty` | `scene=empty` | No accounts: "No mail accounts yet" with Connect Google, Add a mail account and "I’ve added one"; the rail has Compose (disabled) and Settings only | `scene=empty`: `accounts` answers no accounts, google { client: false, signed_in: false, mail: none }, sync_app true |
-| `empty-nosync` | `scene=empty` | No accounts and no ewe Sync: both buttons disabled and "ewe Sync isn’t installed. Install it with Komble, then come back." | `scene=empty`, and the `accounts` answer has `sync_app: false` |
+| `empty-nosync` | `scene=empty` | No accounts and no Sync: both buttons disabled and "Sync isn’t installed. Install it with Komble, then come back." | `scene=empty`, and the `accounts` answer has `sync_app: false` |
 | `one` | `scene=one` | One account (Gmail): All inboxes over its folders, no second account; the list subtitle is empty | `scene=one`: only google:ana.beridze@gmail.com |
-| `scope` | `scene=scope` | Gmail read-only: the info banner "Reconnect Google in ewe Sync to send and organise mail." with Reconnect Google; the rail says "Read-only" under the Gmail address | `scene=scope`: the Gmail account is { state: scope, can_send: false, message: "Reconnect Google in ewe Sync to send and organise mail." }, google.mail = read |
+| `scope` | `scene=scope` | Gmail read-only: the info banner "Reconnect Google in Sync to send and organise mail." with Reconnect Google; the rail says "Read-only" under the Gmail address | `scene=scope`: the Gmail account is { state: scope, can_send: false, message: "Reconnect Google in Sync to send and organise mail." }, google.mail = read |
 | `offline` | `scene=offline` | Both accounts offline: one banner "Offline · Showing what was here last.", the list's note "Offline — showing what was here last", "Offline" under each address | `scene=offline`: both accounts { state: offline, message: "Showing what was here last." }; `conversations` answers source cache, offline true |
-| `auth` | — | The work account needs signing in again: the warning banner "Sign in again for ana@lomidze.studio" with Open ewe Sync; "Sign in again" under the address | `accounts` (and `refresh_accounts`) answer the imap:ana@lomidze.studio account with { state: "auth", message: "" } |
+| `auth` | — | The work account needs signing in again: the warning banner "Sign in again for ana@lomidze.studio" with Open Sync; "Sign in again" under the address | `accounts` (and `refresh_accounts`) answer the imap:ana@lomidze.studio account with { state: "auth", message: "" } |
 | `error-account` | — | The work account isn't answering: the danger banner "imap.lomidze.studio isn’t answering." with Try again; "Not answering" under the address | `accounts` (and `refresh_accounts`) answer the imap:ana@lomidze.studio account with { state: "error", message: "imap.lomidze.studio isn’t answering." } |
 | `list-loading` | `slow=conversations` | The list before it is read: "Reading mail…" with a spinner under the search field; the rail's folders are there | `conversations` never answers (`slow=conversations`) |
 | `folders-loading` | `slow=folders` | The rail before the folders are read: "Reading folders…" under each address; the list is read | `folders` never answers (`slow=folders`) |
