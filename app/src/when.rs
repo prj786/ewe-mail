@@ -1,6 +1,6 @@
 //! Times as the page wrote them (`src/lib/mail.js`: `when`, `fullDate`,
 //! `clock`), in the person's locale from the same CLDR data the page's
-//! `Intl` used (ICU 2, as ewe Settings does): a list row's "now", "5 min",
+//! `Intl` used (ICU 2, as Settings does): a list row's "now", "5 min",
 //! "10:16 AM", "Yesterday", "Fri", "Nov 17" (+ the year when it isn't this
 //! one), and an open message's "Thursday, November 27, 2026 · 02:20 PM".
 //!

@@ -15,7 +15,7 @@ json() { python3 -I -c 'import json,sys; v=json.loads(sys.stdin.read()); print(e
 
 out="$("$bin" --version)" && ok "--version exits 0" || bad "--version exits 0"
 [ "$(printf '%s' "$out" | wc -l)" -eq 0 ] && ok "--version is one line" || bad "--version is one line"
-[ "$(printf '%s' "$out" | json 'v["ok"] and v["name"] == "ewe-mail-app" and v["product"] == "ewe Mail" and bool(v["version"])')" = "True" ] \
+[ "$(printf '%s' "$out" | json 'v["ok"] and v["name"] == "ewe-mail-app" and v["product"] == "Mail" and bool(v["version"])')" = "True" ] \
   && ok "--version names the app" || bad "--version names the app: $out"
 
 # --status in a sandbox: no accounts anywhere, no tools that answer

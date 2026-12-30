@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=ewe Mail
+Name=Mail
 GenericName=Mail
 Comment=Your mail: Gmail and any other account, in one inbox
 Exec=ewe-mail-app %u

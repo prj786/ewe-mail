@@ -2,7 +2,7 @@
 //! its connections and every command live here, whoever calls in: the Tauri
 //! build's commands run on Tauri's runtime, the libewe app's tasks on iced's
 //! executor, and neither has to be inside this runtime for the engine's
-//! `tokio::spawn` to find one (ewe Sync's `sync_core::rt`, the same idea).
+//! `tokio::spawn` to find one (Sync's `sync_core::rt`, the same idea).
 
 use std::future::Future;
 use std::sync::OnceLock;

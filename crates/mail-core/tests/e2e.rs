@@ -560,7 +560,7 @@ async fn end_to_end() {
     assert_eq!(imap_acc["id"], IMAP);
     assert_eq!(imap_acc["can_send"], false);
     assert!(
-        imap_acc["message"].as_str().unwrap().contains("ewe Sync"),
+        imap_acc["message"].as_str().unwrap().contains("Sync"),
         "{imap_acc}"
     );
     let a = mail.load_accounts().await;

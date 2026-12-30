@@ -70,7 +70,7 @@ pub struct Accounts {
     pub accounts: Vec<Account>,
     #[serde(default)]
     pub google: Google,
-    /// ewe Sync is installed (its buttons work).
+    /// Sync is installed (its buttons work).
     #[serde(default = "yes")]
     pub sync_app: bool,
 }

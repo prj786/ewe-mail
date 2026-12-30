@@ -1,6 +1,6 @@
 //! Settings (Settings.svelte): pictures from the web (ask / always), when a
 //! message counts as read (open / manual), a signature per account, the
-//! accounts themselves — which are ewe Sync's to add, change and remove
+//! accounts themselves — which are Sync's to add, change and remove
 //! (docs/PLAN.md §2: the app never does; no password, app password, token or
 //! key ever reaches this window, so there is no secret field here) — and the
 //! keys.
@@ -693,7 +693,7 @@ fn accounts(app: &MailApp) -> Element<'_, Message> {
     );
     rows.push(setting_row(
         Some("plus"),
-        "Accounts are added in ewe Sync",
+        "Accounts are added in Sync",
         Some((
             "Gmail through Google, anything else with its servers and password.".into(),
             TextClass::Muted,
@@ -703,7 +703,7 @@ fn accounts(app: &MailApp) -> Element<'_, Message> {
     let mut blocks = vec![well(rows)];
     if !app.sync_app {
         blocks.push(note(
-            "ewe Sync isn’t installed. Install it with Komble to add accounts.",
+            "Sync isn’t installed. Install it with Komble to add accounts.",
         ));
     }
     let refresh = icon_btn(

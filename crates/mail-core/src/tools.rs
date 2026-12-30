@@ -127,7 +127,7 @@ pub fn cache_dir() -> PathBuf {
 }
 
 /// The DE's live look (the whole user-theme.json): the front end keys its
-/// theme refresh on it, so a scheme or accent picked in ewe Settings reaches
+/// theme refresh on it, so a scheme or accent picked in Settings reaches
 /// an open window. (The Tauri build's `de_prefs` command.)
 pub async fn de_prefs() -> Result<Value, String> {
     let p = home().join(".config/quickshell/user-theme.json");
@@ -168,7 +168,7 @@ pub fn version_json() -> Value {
     json!({
         "ok": true,
         "name": "ewe-mail-app",
-        "product": "ewe Mail",
+        "product": "Mail",
         "version": env!("CARGO_PKG_VERSION"),
     })
 }

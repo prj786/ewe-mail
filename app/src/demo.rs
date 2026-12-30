@@ -89,7 +89,7 @@ pub struct Params {
     pub slow: Option<String>,
     /// `accounts` fails with this sentence.
     pub accounts_fail: Option<String>,
-    /// ewe Sync is not installed.
+    /// Sync is not installed.
     pub no_sync: bool,
     /// The work account's state (`auth`, `error`) and message.
     pub work_state: Option<(String, String)>,
@@ -211,7 +211,7 @@ impl Demo {
                 let a = &mut accounts[0];
                 a.state = "scope".into();
                 a.can_send = false;
-                a.message = "Reconnect Google in ewe Sync to send and organise mail.".into();
+                a.message = "Reconnect Google in Sync to send and organise mail.".into();
                 google["mail"] = json!("read");
             }
             "offline" => {
@@ -476,7 +476,7 @@ impl Demo {
                 let a = account_of(&st, &id)?;
                 if a.state == "scope" {
                     return Err(
-                        "Google is read-only for this account. Reconnect it in ewe Sync.".into(),
+                        "Google is read-only for this account. Reconnect it in Sync.".into(),
                     );
                 }
                 if st.offline {

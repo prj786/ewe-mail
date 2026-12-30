@@ -210,10 +210,10 @@ pub fn view(app: &MailApp) -> Element<'_, Message> {
     let width = layout::rail_width(app.window.width);
     let h = heights(app, compact);
 
-    // the sheep mark and the name
-    let mark = ewe::widget::shell::mark(s.icon_xl, true, TextClass::Primary);
+    // the app's icon and its name
+    let art = ewe::widget::app_icon("io.github.prj786.ewe-mail").px(s.icon_xl);
     let brand: Element<'_, Message> = if compact {
-        container(mark)
+        container(art)
             .center_x(Length::Fill)
             .height(h.brand)
             .center_y(h.brand)
@@ -221,9 +221,9 @@ pub fn view(app: &MailApp) -> Element<'_, Message> {
     } else {
         container(
             row![
-                mark,
+                art,
                 line(
-                    "ewe Mail",
+                    "Mail",
                     s.font_lg,
                     s.line_lg,
                     Weight::Semibold,
@@ -426,7 +426,7 @@ pub fn view(app: &MailApp) -> Element<'_, Message> {
     if !compact {
         foot = foot.push(
             container(
-                ewe::iced::widget::text(format!("ewe Mail {}", env!("CARGO_PKG_VERSION")))
+                ewe::iced::widget::text(format!("Mail {}", env!("CARGO_PKG_VERSION")))
                     .size(s.font_xs)
                     .line_height(ewe::iced::Pixels(s.line_xs))
                     .font(ewe::font::MONO)

@@ -1,4 +1,4 @@
-//! ewe Mail on libewe (`docs/MAIL-LIBEWE.md`). The back end is `mail-core`
+//! Mail on libewe (`docs/MAIL-LIBEWE.md`). The back end is `mail-core`
 //! (the engine that was `src-tauri/src`); this crate is the window.
 //!
 //! - [`app`]: the [`MailApp`] — its [`Message`] tree, `update`, the launch,

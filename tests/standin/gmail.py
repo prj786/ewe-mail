@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A fake Gmail REST API for ewe Mail's tests, on 127.0.0.1 (the app points
+"""A fake Gmail REST API for Mail's tests, on 127.0.0.1 (the app points
 at it with EWE_MAIL_GMAIL_API=http://127.0.0.1:<port>). Under
 /gmail/v1/users/me/: labels, labels/{id}, threads (labelIds, q, maxResults,
 pageToken), threads/{id} (format=metadata|minimal), messages/{id}?format=raw,

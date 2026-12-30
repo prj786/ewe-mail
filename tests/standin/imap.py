@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A loopback IMAP server for ewe Mail's tests — plain TCP on 127.0.0.1 (the
+"""A loopback IMAP server for Mail's tests — plain TCP on 127.0.0.1 (the
 app allows that only with EWE_MAIL_INSECURE=1), several clients at once (the
 command connection, the IDLE one, the test's own), the verbs the backend
 sends:

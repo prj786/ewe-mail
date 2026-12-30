@@ -46,7 +46,7 @@ pub async fn send(
 ) -> Result<(), String> {
     let host = rec.smtp_host.as_str();
     if host.is_empty() {
-        return Err("This account has no outgoing server — add it in ewe Sync.".into());
+        return Err("This account has no outgoing server — add it in Sync.".into());
     }
     let tls_params = || {
         TlsParameters::new(host.to_string())
